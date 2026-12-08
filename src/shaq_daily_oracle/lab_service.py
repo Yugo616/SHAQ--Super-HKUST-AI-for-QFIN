@@ -302,9 +302,7 @@ class LabService:
             if not retry_targets['batches'] and not retry_targets['dates'] and not selected_stages:
                 return {**prior, 'status': 'nothing_to_retry'}
         if not manual and not retry_failed_only and eligible_dates is None and hasattr(self, 'dashboard'):
-            from .minute_settlements import (load_settlement_attempts,
-                                             record_settlement_attempt,
-                                             settlement_due_dates)
+            from .minute_settlements import load_settlement_attempts, settlement_due_dates
             from datetime import date
             attempts = load_settlement_attempts(self.paths.research_root)
             possible = []
@@ -315,13 +313,21 @@ class LabService:
                     continue
                 possible.append({'trade_date': day})
             # This is a conservative clock-only gate: unknown rows count as
-            # unfinished. Full evidence/account validation still runs whenever
-            # a date can be due. Repeated idle wakeups do no history scan.
+            # unfinished. Completion metadata then filters candidate dates;
+            # actual due work is fully verified before consuming a retry.
             if not settlement_due_dates(possible, now, attempts, app_open=True):
                 return {'status': 'not_due', 'eligible_dates': []}
-            rows = self.dashboard.overview().get('daily_results', [])
             eligible_dates = settlement_due_dates(
-                self.dashboard.account_rows(rows), now,
+                self.dashboard.settlement_check_rows(), now,
+                attempts, app_open=True)
+            if not eligible_dates:
+                return {'status': 'not_due', 'eligible_dates': []}
+            # The cheap cache is a conservative candidate set. A raw source
+            # may since have become unavailable; a false positive must not
+            # spend that day's retry before any price request was possible.
+            overview = self.dashboard.overview()
+            eligible_dates = settlement_due_dates(
+                self.dashboard.account_rows(overview['daily_results']), now,
                 attempts, app_open=True)
             if not eligible_dates:
                 return {'status': 'not_due', 'eligible_dates': []}

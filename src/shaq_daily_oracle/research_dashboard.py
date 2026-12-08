@@ -350,10 +350,78 @@ class ResearchDashboardIndex:
         except (OSError, ValueError, TypeError, AttributeError):
             return {'loading': True}
 
+    def _settlement_check_signature(self):
+        root = self.batches_root.parent
+        # Keep a conservative set of candidates, not a cached financial view.
+        # With all sources initially valid, raw corruption can only REMOVE an
+        # account row. One exception: it can reveal a hidden predecessor. Watch
+        # all evidence on dates with hidden rows so that exception is immediate.
+        # Result, Skill, model-call and completion changes are always watched.
+        paths = set(self.batches_root.rglob('*.json'))
+        paths.update(self._minute_store.root.glob('*/observations/*.json'))
+        for folder in ('model_annotations', 'model_identity_links',
+                       'entry_exceptions', 'hidden_history'):
+            paths.update((root / folder).glob('*.json'))
+        hidden_dates = {_read(path, {}).get('batch_id', '')[4:14]
+                        for path in (root / 'hidden_history').glob('*.json')}
+        evidence_roots = set()
+        for day in hidden_dates:
+            for manifest_path in self.batches_root.glob(f'LAB-{day}*/batch_manifest.json'):
+                manifest = _read(manifest_path, {})
+                evidence = self._find_evidence(manifest.get('batch_identity', {}).get('evidence_hash', ''))
+                if evidence:
+                    evidence_roots.add(evidence)
+        for evidence in evidence_roots:
+            paths.update(path for path in evidence.rglob('*') if path.is_file())
+        return sha256_payload([file_revision(path) for path in sorted(paths)])
+
+    def settlement_check_rows(self):
+        """Reuse due metadata while its completion inputs are unchanged.
+
+        Only dates and completion flags are retained. The display snapshot is
+        never read here, and a due operation still validates its actual inputs.
+        This does not consume retries or manufacture a retrieval receipt.
+        """
+        signature = self._settlement_check_signature()
+        path = self.database.with_suffix('.settlement-check.json')
+        try:
+            saved = _read(path, {})
+            unsigned = {key: value for key, value in saved.items() if key != 'sha256'}
+            if (saved.get('schema_version') == 2 and saved.get('sources') == signature
+                    and isinstance(saved.get('rows'), list)
+                    and saved.get('sha256') == sha256_payload(unsigned)):
+                return saved['rows']
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        overview = self.overview()
+        verified = self.account_rows(overview['daily_results'])
+        rows = [{'trade_date': row['trade_date'],
+                 'minute': {'status': row.get('minute', {}).get('status')},
+                 'labels': {symbol: {'status': value.get('status')}
+                            for symbol, value in row.get('labels', {}).items()}}
+                for row in verified]
+        # An invalid batch can become readable after its evidence is restored.
+        # Do not retain a decision which omitted such a batch.
+        all_valid = all(batch.get('source_valid') for batch in overview.get('batches', []))
+        if all_valid and signature == self._settlement_check_signature():
+            from .settings import _atomic_json
+            saved = dict(schema_version=2, sources=signature, rows=rows)
+            try:
+                _atomic_json(path, dict(saved, sha256=sha256_payload(saved)),
+                             retry_windows_readers=True)
+            except OSError:
+                pass  # Losing a disposable scheduling cache only costs a recheck.
+        return rows
+
     def overview(self) -> dict[str, Any]:
         snapshot = self.rebuild()
         batches, versions, performance, verified_details = (
             snapshot[key] for key in ('batches', 'versions', 'performance', 'verified_details'))
+        if any(not batch['source_valid'] for batch in batches):
+            try:
+                self.database.with_suffix('.settlement-check.json').unlink(missing_ok=True)
+            except OSError:
+                pass
         latest = None
         for row in batches:
             if not row["source_valid"]:
