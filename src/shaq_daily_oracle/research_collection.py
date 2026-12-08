@@ -22,7 +22,7 @@ from .data_providers import (
     sec_exhibit_urls,
 )
 from .hashing import sha256_payload
-from .data_retry import failure_diagnostic
+from .data_retry import failure_diagnostic, is_isolatable_market_group_failure
 from .market_calendar import market_session, previous_market_session, next_market_session
 from .research_batch import FrozenEvidence, freeze_evidence_bundle
 from .research_progress import safe_observe
@@ -415,6 +415,7 @@ def collect_research_evidence(
         market = DailyBarCache(market, history_cache_root / profile.history_identity(), overlap_days=public_config["history_overlap_days"])
     lookback_start = session.session_date - timedelta(days=history_lookback_days(package_root))
     stock_symbols = [member.symbol for member in members]
+    failed_market_groups: list[dict[str, Any]] = []
 
     def grouped_market_requests(component: str) -> tuple[
         dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]
@@ -427,6 +428,7 @@ def collect_research_evidence(
         total = len(requests)
         completed = 0
         returned_symbol_count = 0
+        last_failure = None
         outputs: dict[str, dict[str, list[dict[str, Any]]]] = {
             "stocks": {}, "benchmarks": {},
         }
@@ -442,7 +444,25 @@ def collect_research_evidence(
                     )
                 else:
                     rows = market.recent_intraday(group, cutoff=data_cutoff)
-            except Exception:
+            except Exception as exc:
+                # Public recovery already exhausted bounded per-symbol retries.
+                # One unavailable group does not invalidate independent groups;
+                # shared permission/protocol/resource errors still stop the run.
+                if (isinstance(exc, DataProviderError)
+                        and getattr(market, 'supports_partial_history', False) is True
+                        and is_isolatable_market_group_failure(exc.diagnostic)):
+                    from .data_retry import sanitize_diagnostic
+                    last_failure = exc
+                    failed_market_groups.append({
+                        'component': component, 'scope': scope, 'symbols': list(group),
+                        'diagnostic': sanitize_diagnostic(exc.diagnostic),
+                    })
+                    completed += 1
+                    observe(component, 'running', source=profile.market_provider,
+                            completed=completed, total=total,
+                            message='本组行情暂不可用，继续检查其他股票',
+                            returned_symbol_count=returned_symbol_count)
+                    continue
                 observe(component, "failed", source=profile.market_provider,
                         completed=completed, total=total,
                         message="市场数据分组请求失败",
@@ -455,8 +475,13 @@ def collect_research_evidence(
                     completed=completed, total=total,
                     message="市场数据分组请求已完成",
                     returned_symbol_count=returned_symbol_count)
+        if last_failure is not None and not any(outputs['stocks'].values()):
+            observe(component, 'failed', source=profile.market_provider,
+                    completed=completed, total=total, message='股票行情不可用',
+                    returned_symbol_count=returned_symbol_count)
+            raise last_failure
         if component == "history":
-            observe(component, "complete", source=profile.market_provider,
+            observe(component, "partial_failure" if last_failure else "complete", source=profile.market_provider,
                     completed=completed, total=total,
                     message="历史行情请求已检查；返回数据与请求完成分开计数",
                     returned_symbol_count=returned_symbol_count)
@@ -658,6 +683,7 @@ def collect_research_evidence(
         files[f'raw/provider_sources/{digest}.json'] = _json_bytes(source)
     files['raw/market_collection_status.json'] = _json_bytes({
         'observations': getattr(market, 'diagnostics', []),
+        'failed_groups': failed_market_groups,
         'request_profile': profile.source_dict(),
     })
     if screening_rules:

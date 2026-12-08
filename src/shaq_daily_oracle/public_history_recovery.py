@@ -129,7 +129,7 @@ class PublicHistoryRecovery:
     discovery/auth-cookie calls. Nasdaq supplements invalid historical daily bars
     only; intraday, fills and labels never fall back to its daily table.
     """
-    def __init__(self, primary, config, *, checkpoint_root=None, etfs=()):
+    def __init__(self, primary, config, *, checkpoint_root=None, etfs=(), preferred_chart_url=None):
         self.primary, self.config = primary, config
         self.checkpoint_root = checkpoint_root
         self.etfs = set(etfs)
@@ -137,6 +137,13 @@ class PublicHistoryRecovery:
         self.source_documents = {}
         self.supports_partial_history = True
         self._working_chart_url = config.get('chart_url')
+        self._prefer_chart_url(preferred_chart_url)
+
+    def _prefer_chart_url(self, template):
+        # Transport preference is not configuration or evidence identity. Only
+        # configured hosts may cross the parent/worker boundary as a preference.
+        if template and template in [self.config.get('chart_url'), *self.config.get('chart_backup_urls', [])]:
+            self._working_chart_url = template
 
     def __getattr__(self, name):
         return getattr(self.primary, name)
@@ -316,10 +323,12 @@ class PublicHistoryRecovery:
 
     def history(self, symbols, *, start, end, interval='1d', prepost=False):
         from .collection_worker import call_in_worker
+        from .data_retry import is_isolatable_market_group_failure
         try:
             result = call_in_worker('public_history', self.profile, {
                 'symbols': symbols, 'start': start.isoformat(), 'end': end.isoformat(),
                 'interval': interval, 'prepost': prepost, 'recovery_config': self.config,
+                'preferred_chart_url': self._working_chart_url,
                 'history_checkpoint_root': str(self.checkpoint_root) if self.checkpoint_root else None,
                 'etfs': sorted(self.etfs),
             }, progress_observer=self.primary.progress_observer)
@@ -328,13 +337,17 @@ class PublicHistoryRecovery:
             self.diagnostics.extend({'symbol':s,'interval':interval,
                 'status':'reused' if s in recovered else 'provider_error',
                 'diagnostic':{} if s in recovered else exc.diagnostic} for s in symbols)
+            if recovered and is_isolatable_market_group_failure(exc.diagnostic):
+                return {symbol: recovered.get(symbol, []) for symbol in symbols}
             raise
         self.diagnostics.extend(result['diagnostics'])
         self.source_documents.update(result['source_documents'])
+        self._prefer_chart_url(result.get('preferred_chart_url'))
         return result['rows']
 
     def _history_inline(self, symbols, *, start, end, interval='1d', prepost=False):
-        from .data_retry import failure_diagnostic, sanitize_diagnostic
+        from .data_retry import (failure_diagnostic, sanitize_diagnostic,
+                                 is_isolatable_market_group_failure, is_transient_diagnostic)
         from .research_progress import safe_observe
         workers = self.config.get('max_concurrency', 4)
         if type(workers) is not int or not 1 <= workers <= 8:
@@ -357,7 +370,13 @@ class PublicHistoryRecovery:
                 safe_observe(self.primary.progress_observer, stage='data_symbol_checked',
                              source='yahoo-chart+nasdaq-public-history', **detail)
         if failures and not any(output.values()):
-            raise DataProviderError('本组行情所有来源均失败，成功缓存已保留。', diagnostic=failures[0]['diagnostic'])
+            # Completion order must not turn a mixed auth/protocol/resource
+            # outage into a skippable network failure. Partial successes above
+            # retain the established per-symbol isolation and diagnostics.
+            diagnostics = [row['diagnostic'] for row in failures]
+            diagnostic = next((d for d in diagnostics if not is_isolatable_market_group_failure(d)),
+                              next((d for d in diagnostics if is_transient_diagnostic(d)), diagnostics[0]))
+            raise DataProviderError('本组行情所有来源均失败，成功缓存已保留。', diagnostic=diagnostic)
         return output
 
     def recent_intraday(self, symbols, *, cutoff):

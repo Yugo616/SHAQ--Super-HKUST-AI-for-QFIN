@@ -12,6 +12,104 @@ ET = ZoneInfo('America/New_York')
 
 
 class PublicHistoryRecoveryTests(unittest.TestCase):
+    def test_worker_timeout_keeps_completed_daily_checkpoint_without_cache_wrapper(self):
+        from unittest.mock import patch
+        from shaq_daily_oracle.collection_checkpoint import HistoryCheckpoint
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, DataProviderError, YFinanceProvider
+        for kind in ('timeout', 'auth_error', 'protocol_error'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                provider = PublicHistoryRecovery(YFinanceProvider(DataProfile('test', 'none')), {},
+                                                 checkpoint_root=Path(directory))
+                start, end = date(2026, 9, 21), date(2026, 9, 23)
+                rows = [dict(timestamp=day + 'T00:00:00', open=100, high=102, low=99,
+                             close=101, volume=1) for day in ('2026-09-21', '2026-09-22')]
+                def failed_worker(*args, **kwargs):
+                    HistoryCheckpoint(Path(directory), provider._request('AAA', start, end, '1d')).save(rows)
+                    raise DataProviderError('worker stopped', diagnostic={'kind': kind})
+                with patch('shaq_daily_oracle.collection_worker.call_in_worker', side_effect=failed_worker):
+                    if kind == 'timeout':
+                        self.assertEqual(provider.history(['AAA', 'BBB'], start=start, end=end),
+                                         {'AAA': rows, 'BBB': []})
+                    else:
+                        with self.assertRaises(DataProviderError) as caught:
+                            provider.history(['AAA', 'BBB'], start=start, end=end)
+                        self.assertEqual(caught.exception.diagnostic['kind'], kind)
+                self.assertEqual(provider.diagnostics[0]['status'], 'reused')
+                self.assertEqual(provider.diagnostics[1]['status'], 'provider_error')
+
+    def test_mixed_failed_group_keeps_unsafe_error_over_first_network_failure(self):
+        from unittest.mock import patch
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, DataProviderError, YFinanceProvider
+        for fatal in ('auth_error', 'protocol_error', 'resource_exhausted', 'worker_crash'):
+            with self.subTest(fatal=fatal):
+                class Provider(PublicHistoryRecovery):
+                    def _one(self, symbol, **kwargs):
+                        raise DataProviderError('hidden', diagnostic={
+                            'kind': 'connection_error' if symbol == 'AAA' else fatal})
+                provider = Provider(YFinanceProvider(DataProfile('test', 'none')), {'max_concurrency': 1})
+                # Deterministic completion order: the first failure is recoverable.
+                with patch('shaq_daily_oracle.public_history_recovery.as_completed', side_effect=lambda tasks: iter(tasks)):
+                    with self.assertRaises(DataProviderError) as caught:
+                        provider._history_inline(['AAA', 'BBB'], start=date(2026, 9, 22),
+                                                 end=date(2026, 9, 23), interval='1m', prepost=True)
+                self.assertEqual(caught.exception.diagnostic['kind'], fatal)
+                self.assertEqual({d['diagnostic']['kind'] for d in provider.diagnostics},
+                                 {'connection_error', fatal})
+
+    def test_successful_chart_endpoint_is_reused_across_collection_workers(self):
+        from dataclasses import asdict
+        from unittest.mock import patch
+        from shaq_daily_oracle.collection_worker import execute_operation
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, DataProviderError, YFinanceProvider
+        config = {'chart_url': 'https://primary.test/{symbol}',
+                  'chart_backup_urls': ['https://backup.test/{symbol}']}
+        calls = []
+        def fetch(provider, url, params):
+            calls.append(url)
+            if url == 'https://primary.test/AAA':
+                raise DataProviderError('TLS', diagnostic={'kind': 'connection_error'})
+            symbol = url.rsplit('/', 1)[-1]
+            body = self.chart()
+            body['chart']['result'][0]['meta']['symbol'] = symbol
+            body['chart']['result'][0]['indicators']['quote'][0]['close'] = [101]
+            return body, ('a' if symbol == 'AAA' else 'b') * 64, '2026-09-23T08:00:00-04:00'
+        def worker(operation, profile, payload, **kwargs):
+            return execute_operation(operation, {**payload, 'profile': asdict(profile)})
+        provider = PublicHistoryRecovery(YFinanceProvider(
+            DataProfile('test', 'none', yahoo_request_max_retries=0)), config)
+        identity = provider._request('AAA', date(2026, 9, 22), date(2026, 9, 23), '1m')
+        with patch('shaq_daily_oracle.collection_worker.call_in_worker', side_effect=worker), \
+                patch.object(PublicHistoryRecovery, '_fetch', fetch):
+            for symbol in ('AAA', 'BBB'):
+                rows = provider.history([symbol], start=date(2026, 9, 22),
+                                        end=date(2026, 9, 23), interval='1m', prepost=True)
+                self.assertEqual(rows[symbol][0]['source_uri'], 'https://backup.test/' + symbol)
+        self.assertEqual(calls, ['https://primary.test/AAA', 'https://backup.test/AAA',
+                                 'https://backup.test/BBB'])
+        self.assertEqual(identity, provider._request('AAA', date(2026, 9, 22), date(2026, 9, 23), '1m'))
+        self.assertEqual(config['chart_url'], 'https://primary.test/{symbol}')
+
+    def test_unconfigured_endpoint_preference_is_not_used(self):
+        from dataclasses import asdict
+        from unittest.mock import patch
+        from shaq_daily_oracle.collection_worker import execute_operation
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile
+        called = []
+        def fetch(provider, url, params):
+            called.append(url)
+            return self.chart(), 'a' * 64, '2026-09-23T08:00:00-04:00'
+        with patch.object(PublicHistoryRecovery, '_fetch', fetch):
+            execute_operation('public_history', {'profile': asdict(DataProfile('test', 'none')),
+                'recovery_config': {'chart_url': 'https://configured.test/{symbol}'},
+                'preferred_chart_url': 'https://unconfigured.test/{symbol}',
+                'symbols': ['AAA'], 'start': '2026-09-22', 'end': '2026-09-23',
+                'interval': '1m', 'prepost': True})
+        self.assertEqual(called, ['https://configured.test/AAA'])
+
     def test_chart_transport_failover_retains_uri_and_reuses_working_host(self):
         from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
         from shaq_daily_oracle.data_providers import DataProviderError
