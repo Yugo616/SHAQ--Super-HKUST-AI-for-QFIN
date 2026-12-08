@@ -13,6 +13,30 @@ from shaq_daily_oracle.lab_service import LabService
 
 
 class ResultRefreshTests(unittest.TestCase):
+    def test_active_refresh_does_not_scan_history_again(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as name:
+            service = self.service(Path(name))
+            service.dashboard = SimpleNamespace(overview=Mock(side_effect=AssertionError('unnecessary scan')))
+            with patch.object(service, 'result_refresh_status', return_value={'status': 'running', 'operation_id': 'busy'}):
+                self.assertEqual(service.start_result_refresh()['status'], 'already_running')
+            service.dashboard.overview.assert_not_called()
+
+    def test_already_checked_days_do_not_trigger_full_history_scan(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name); service = self.service(root)
+            (root/'batches/LAB-2026-11-05-fixture').mkdir(parents=True)
+            (root/'minute_refresh_attempts.json').write_text(json.dumps({
+                '2026-11-05': {'last_app_open_date': '2026-12-08', 'scheduled_offsets': [5,15,30,60]}}))
+            service.dashboard = SimpleNamespace(overview=Mock(side_effect=AssertionError('unnecessary scan')))
+            with patch('shaq_daily_oracle.lab_service.datetime') as clock:
+                clock.now.return_value = datetime(2026,12,8,8,30,tzinfo=ZoneInfo('America/New_York'))
+                self.assertEqual(service.start_result_refresh()['status'], 'not_due')
+            service.dashboard.overview.assert_not_called()
+
     def test_database_lock_schedules_retry_without_repeating_daily_labels(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as name:

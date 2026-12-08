@@ -19,7 +19,7 @@ class DesktopBootstrapTests(unittest.TestCase):
                 selectable_versions=lambda: [{'author': 'team', 'version_id': 'method'}])
             def unavailable(): raise OSError('history temporarily unavailable')
             service.history_linked_versions = unavailable
-            service.dashboard = SimpleNamespace(overview=unavailable)
+            service.dashboard = SimpleNamespace(overview=unavailable, cached_overview=lambda: {'loading': True})
             service.data_status = lambda: {'status': 'available'}
             service.job_statuses = lambda: []
             service.result_refresh_status = lambda: {'status': 'idle'}
@@ -77,7 +77,8 @@ class DesktopBootstrapTests(unittest.TestCase):
         function = source[source.index('async function loadState('):source.index('function pageSnapshot(')]
         js = quickjs.Context()
         js.eval('''
-            const state={page:'history',data:{settings:{setup_complete:true},dashboard:{loading:true}}};
+            const state={page:'history',data:{settings:{setup_complete:true},
+                dashboard:{loading:true,cached:true,daily_results:[{batch_id:'cached'}]}}};
             function load(){};
             function q(){return null;}
             const window={scrollY:0,scrollTo:()=>{}};
@@ -94,7 +95,8 @@ class DesktopBootstrapTests(unittest.TestCase):
         while js.execute_pending_job(): pass
         self.assertTrue(js.eval('state.data.settings.setup_complete'))
         self.assertEqual(json.loads(js.eval('JSON.stringify(state.data.dashboard)')),
-                         {'loading': False, 'load_error': True})
+                         {'loading': False, 'load_error': True, 'cached': True,
+                          'daily_results': [{'batch_id': 'cached'}]})
         self.assertEqual(js.eval('warmed'), 0)
         js.eval('fail=false;loadState();')
         while js.execute_pending_job(): pass

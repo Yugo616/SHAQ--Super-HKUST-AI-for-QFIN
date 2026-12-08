@@ -11,6 +11,41 @@ from shaq_daily_oracle.research_dashboard import ResearchDashboardIndex, Researc
 
 
 class VerifiedDetailCacheTests(unittest.TestCase):
+    def test_concurrent_rebuild_cannot_mix_index_and_verified_details(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            batch, evidence = self.make_batch(root)
+            source = evidence/'raw/market.json'
+            original = source.read_bytes()
+            source.write_text('{}')
+            first = ResearchDashboardIndex(batches_root=root/'batches', database=root/'index.sqlite3')
+            second = ResearchDashboardIndex(batches_root=root/'batches', database=root/'index.sqlite3')
+            rebuild = first.rebuild
+
+            def interleaved():
+                snapshot = rebuild()
+                source.write_bytes(original)
+                second.rebuild()
+                return snapshot
+
+            with patch.object(first, 'rebuild', side_effect=interleaved):
+                result = first.overview()
+            self.assertEqual(result['batches'][0]['batch_id'], batch)
+            self.assertFalse(result['batches'][0]['source_valid'])
+            self.assertIsNone(result['latest'])
+            self.assertEqual(result['daily_results'][0]['status'], 'engineering_failure')
+            self.assertTrue(second.overview()['batches'][0]['source_valid'])
+
+    def test_one_overview_reuses_its_verified_details_across_sections(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name); batch, _ = self.make_batch(root)
+            view = ResearchDashboardIndex(batches_root=root/'batches', database=root/'index.sqlite3')
+            with patch.object(view, 'batch_detail', wraps=view.batch_detail) as read:
+                result = view.overview()
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(result['latest']['manifest']['batch_id'], batch)
+            self.assertTrue(result['daily_results'])
+
     def make_batch(self, root):
         fixture = fixtures.ResearchBatchTests()
         registry = fixture.registry(root)

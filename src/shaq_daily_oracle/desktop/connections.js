@@ -34,7 +34,7 @@ const SHAQConnections = {
           const model=models.some(m=>m.id===wanted)?wanted:'';
           const missing=wanted||(!models.some(m=>m.id===profile.model)?profile.model:'');
           publish({status:'ready',profile_id,models,model,
-            message:!model&&missing?`型号 ${missing} 已不在当前可选列表中，请重新选择。`:''});
+            message:!model&&missing?`当前连接未列出 ${missing}，请刷新或重新选择。`:''});
         } catch(error) {
           if(current!==request)return;
           const message=SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message);

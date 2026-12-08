@@ -98,8 +98,8 @@ renderRun=function(){
   if(state.runSelections===null)state.runSelections=new Set(versions.filter(v=>v.status_badge==='正式基准').map(versionKey));
   const rows=versions.map(v=>`<label class="method-row"><input class="version-check" type="checkbox" data-author="${esc(v.author||'team')}" data-version="${esc(v.version_id)}" ${state.runSelections.has(versionKey(v))?'checked':''}><span class="method-copy"><strong>${esc(versionName(v))}</strong></span></label>`).join('');
   q('#run').innerHTML=`<div class="run-toolbar"><span></span><time id="local-clock"></time><button class="text-button" id="show-data">查看数据</button></div>
-    <section class="run-methods"><div class="section-head"><h3>选择方法</h3><button class="text-button" id="select-all">全选</button></div><div class="method-list">${rows}</div><div class="run-models"><label class="run-model">连接 <select id="run-profile"></select></label><label class="run-model">分析模型 <select id="run-model" disabled></select></label><button class="text-button" id="refresh-run-models">刷新模型</button></div><p id="run-model-status" class="inline-status" role="status" hidden></p><div class="run-actions"><button class="primary" id="start-batch" disabled>开始今日分析</button><span id="estimate" class="estimate"></span></div></section>
-    <div class="automatic-row"><span id="automatic-summary">读取自动运行设置…</span><button class="text-button" id="edit-automatic">自动运行设置</button></div><section class="sheet hidden" id="automatic-panel"><div id="automatic-settings"></div></section>
+    <div class="run-workspace"><section class="run-methods" aria-labelledby="run-methods-title"><div class="section-head"><h3 id="run-methods-title">选择方法</h3><button class="text-button" id="select-all">全选</button></div><div class="method-list">${rows}</div><div class="run-models"><label class="run-model">连接 <select id="run-profile"></select></label><label class="run-model">分析模型 <select id="run-model" disabled></select></label><button class="text-button" id="refresh-run-models">刷新模型</button></div><p id="run-model-status" class="inline-status" role="status" hidden></p><div class="run-actions"><button class="primary" id="start-batch" disabled>开始今日分析</button><span id="estimate" class="estimate"></span></div></section>
+    <aside class="run-automation" aria-labelledby="automatic-title"><h3 id="automatic-title">自动运行</h3><div class="automatic-row"><span id="automatic-summary">读取自动运行设置…</span><button class="text-button" id="edit-automatic" aria-controls="automatic-panel" aria-expanded="false">自动运行设置</button></div><section class="sheet hidden" id="automatic-panel"><div id="automatic-settings"></div></section></aside></div>
     <section class="run-progress"><div class="section-head"><h3>当日进度</h3><span id="activity-status" role="status"></span></div><div id="today-progress">${SHAQProgress.progressHtml(progressJobs,versions,state.data.clock?.et||new Date().toISOString())}</div></section>`;
   q('#start-batch').onclick=startBatch;
   q('#select-all').onclick=()=>{const boxes=qa('.version-check'),on=boxes.some(b=>!b.checked);boxes.forEach(b=>b.checked=on);rememberSelections();estimate();updatePrimaryAction()};
@@ -132,7 +132,9 @@ renderRun=function(){
   const panel=q('#automatic-panel');wb.automaticPanel=panel;
   panel.classList.toggle('hidden',!wb.autoPanelOpen);
   focusedAutomatic?.focus({preventScroll:true});
-  q('#edit-automatic').onclick=()=>{wb.autoPanelOpen=!wb.autoPanelOpen;panel.classList.toggle('hidden',!wb.autoPanelOpen)};
+  const editAutomatic=q('#edit-automatic');
+  editAutomatic.setAttribute('aria-expanded',String(!!wb.autoPanelOpen));
+  editAutomatic.onclick=()=>{wb.autoPanelOpen=!wb.autoPanelOpen;panel.classList.toggle('hidden',!wb.autoPanelOpen);editAutomatic.setAttribute('aria-expanded',String(wb.autoPanelOpen))};
   renderAutomatic();estimate();
 };
 function bindProgressRetries(){
@@ -185,7 +187,9 @@ async function renderAutomatic(force=false){
   try{
     const x=await api('get_research_schedule');
     if(!target.isConnected||request!==wb.scheduleRequest)return;
-    summary.textContent=SHAQProgress.scheduleText(x);
+    summary.innerHTML=x.enabled
+      ? `<span class="schedule-state">已开启</span><strong class="schedule-time">${esc(String(x.start_et||'').slice(0,5))}</strong><span class="schedule-zone">美东时间 · 交易日运行</span>`
+      : '<span class="schedule-state off">未开启</span><strong class="schedule-manual">手动运行</strong><span class="schedule-zone">开启后按交易日自动分析</span>';
     const nextStart=x.enabled?x.local_start||'':'';
     const statusText=x.status_session_date&&x.status_message?`自动运行记录 · ${x.status_session_date}（美东）：${x.status_message}`:'';
     if(target.querySelector('#auto-time')&&!force){
@@ -196,7 +200,7 @@ async function renderAutomatic(force=false){
     const versions=state.data.versions||[], profiles=state.data.settings.model_profiles||[];
     const chosen=new Set(SHAQAccounts.normalizeSelections(versions,x.selections||[]).map(v=>`${v.author}/${v.version_id}`));
     wb.autoModelChoice={profile_id:x.model_profile_id,model:x.model||profiles.find(p=>p.profile_id===x.model_profile_id)?.model||''};
-    target.innerHTML=`<label class="check-row"><input id="auto-enabled" type="checkbox" ${x.enabled?'checked':''}>每天自动运行</label><label>美东启动时间 <input id="auto-time" type="time" value="${esc(x.start_et.slice(0,5))}"></label><p id="auto-next-start">${esc(nextStart)}</p><p id="auto-status"${statusText?'':' hidden'}>${esc(statusText)}</p><div class="run-models"><label class="run-model">连接<select id="auto-model"></select></label><label class="run-model">自动运行模型<select id="auto-model-name" disabled></select></label><button type="button" class="text-button" id="refresh-auto-models">刷新模型</button></div><p id="auto-model-status" class="inline-status" role="status" hidden></p><p>自动运行的版本（独立于手动运行选择）</p>${versions.map(v=>`<label class="check-row"><input class="auto-version" type="checkbox" data-author="${esc(v.author)}" data-version="${esc(v.version_id)}" ${chosen.has(versionKey(v))?'checked':''}>${esc(versionName(v))}</label>`).join('')}<p>保存只修改后续任务。电脑需要保持开机、联网。</p><button class="secondary" id="save-automatic">保存自动运行设置</button>`;
+    target.innerHTML=`<label class="check-row"><input id="auto-enabled" type="checkbox" ${x.enabled?'checked':''}>每天自动运行</label><label>美东启动时间 <input id="auto-time" type="time" value="${esc(x.start_et.slice(0,5))}"></label><p id="auto-next-start">${esc(nextStart)}</p><p id="auto-status"${statusText?'':' hidden'}>${esc(statusText)}</p><div class="run-models"><label class="run-model">连接<select id="auto-model"></select></label><label class="run-model">自动运行模型<select id="auto-model-name" disabled></select></label><button type="button" class="text-button" id="refresh-auto-models">刷新模型</button></div><p id="auto-model-status" class="inline-status" role="status" hidden></p><p>自动运行的方法</p>${versions.map(v=>`<label class="check-row"><input class="auto-version" type="checkbox" data-author="${esc(v.author)}" data-version="${esc(v.version_id)}" ${chosen.has(versionKey(v))?'checked':''}>${esc(versionName(v))}</label>`).join('')}<p>运行时请保持电脑开机、联网。</p><button class="secondary" id="save-automatic">保存自动运行设置</button>`;
     void bindAnalysisModel('#auto-model','#auto-model-name','#auto-model-status','#refresh-auto-models',wb.autoModelChoice);
     target.oninput=target.onchange=()=>{wb.autoRevision=(wb.autoRevision||0)+1};
     q('#save-automatic').onclick=async()=>{
@@ -235,7 +239,19 @@ function plotResults(rows){
 }
 renderHistory=function(){oldRenderHistory();const rows=state.data.dashboard.daily_results||[],versionOptions=new Map(),models=[...new Set(rows.map(r=>r.model||'未记录模型'))];for(const row of rows){const x=historyIdentity(row);if(!versionOptions.has(x.filter_key))versionOptions.set(x.filter_key,historyMethod(row))}const tools=document.createElement('div');tools.className='history-filters';tools.innerHTML=`<label>开始日期<input id="history-from" type="date" value="${esc(wb.filters.from||'')}"></label><label>结束日期<input id="history-to" type="date" value="${esc(wb.filters.to||'')}"></label><label>版本<select id="history-version"><option value="">全部版本</option>${[...versionOptions].map(([key,label])=>`<option value="${esc(key)}" ${wb.filters.version===key?'selected':''}>${esc(label)}</option>`).join('')}</select></label><label>模型<select id="history-model"><option value="">全部模型</option>${models.map(v=>`<option ${wb.filters.model===v?'selected':''}>${esc(v)}</option>`).join('')}</select></label>`;q('#history').prepend(tools);const filtered=rows.filter(r=>(!wb.filters.from||r.trade_date>=wb.filters.from)&&(!wb.filters.to||r.trade_date<=wb.filters.to)&&(!wb.filters.version||historyIdentity(r).filter_key===wb.filters.version)&&(!wb.filters.model||(r.model||'未记录模型')===wb.filters.model));const kept=new Set(filtered.map(r=>r.batch_id+'|'+r.variant_key));qa('#history tr[data-batch]').forEach(r=>r.classList.toggle('hidden',!kept.has(r.dataset.batch+'|'+r.dataset.variantKey)));q('#history .metrics').outerHTML=`<div class="result-summary">${(()=>{const scored=filtered.filter(r=>r.score_eligible!==false&&r.status==='final'),good=scored.reduce((s,r)=>s+r.correct,0),bad=scored.reduce((s,r)=>s+r.incorrect,0);return `已核验 ${good+bad} 次 · 正确 ${good} / 错误 ${bad} · 命中率 ${good+bad?(100*good/(good+bad)).toFixed(1)+'%':'—'} · 空榜 ${filtered.filter(r=>r.status==='empty'&&r.score_eligible!==false).length} 次`})()}<span>固定一股 · 零费用纸面回放</span></div><div class="sheet">${plotResults(filtered)}</div>`;for(const [id,key] of [['history-from','from'],['history-to','to'],['history-version','version'],['history-model','model']])q('#'+id).onchange=e=>{wb.filters[key]=e.target.value;renderHistory()};};
 renderBatch=function(batch,key,symbol){oldRenderBatch(batch,key,symbol);const head=q('.batch-head');if(!head)return;head.insertAdjacentHTML('beforeend',`<label>对比本次另一版本 <select id="compare-version"><option value="">选择版本</option>${Object.entries(batch.variants||{}).filter(([k])=>k!==key).map(([k,v])=>`<option value="${esc(k)}">${esc(historyMethod({variant_key:k,label:v.variant?.label}))}</option>`).join('')}</select></label><div id="version-comparison"></div>`);q('#compare-version').onchange=e=>{const v=batch.variants[e.target.value];q('#version-comparison').innerHTML=v?`<table class="table"><thead><tr><th>股票</th><th>对照版本结论</th><th>理由</th></tr></thead><tbody>${Object.entries(v.integration_audit||{}).map(([s,a])=>`<tr><td>${esc(s)}</td><td>${dir(v.predictions?.find(p=>p.symbol===s)?.direction||'neutral')}</td><td>${esc(a.decision_reason||(a.rejection_reasons||[]).join('；'))}</td></tr>`).join('')}</tbody></table>`:''}};
-showPage=function(page){state.page=page;qa('main>.page,.nav').forEach(e=>e.classList.remove('active'));q('#'+page).classList.add('active');q(`.nav[data-page="${page}"]`)?.classList.add('active');q('#page-title').textContent={run:'运行分析',editor:'修改方法',history:'查看结果'}[page]||'SHAQ';q('#result-update-controls').hidden=page!=='history';renderPage()};
+showPage=function(page){
+  const changed=state.page!==page;
+  state.page=page;
+  qa('main>.page,.nav').forEach(element=>element.classList.remove('active'));
+  qa('.nav').forEach(element=>element.removeAttribute('aria-current'));
+  q('#'+page).classList.add('active');
+  const navigation=q(`.nav[data-page="${page}"]`);
+  navigation?.classList.add('active');navigation?.setAttribute('aria-current','page');
+  q('#page-title').textContent={run:'运行分析',editor:'修改方法',history:'查看结果'}[page]||'SHAQ';
+  q('#result-update-controls').hidden=page!=='history';
+  renderPage();
+  if(changed)window.scrollTo?.(0,0);
+};
 q('#connections-button').onclick=()=>q('#setup').classList.remove('hidden');q('#close-setup').onclick=()=>q('#setup').classList.add('hidden');q('#model-step').parentElement.prepend(q('#model-step'));
 const editorWithLayout=renderEditor;
 const skillModuleIds={'market-common-shock':'market','pit-peer-spillover':'relationships','primary-event-reasoner':'event','capital-order-flow':'capital','derivatives-evidence':'derivatives','price-volume-structure':'price_volume'};
@@ -290,8 +306,8 @@ renderRun=function(){
 function updateRunClockStatus(){
   const clock=state.data.clock;if(!q('#start-batch'))return;
   SHAQProgress.applyTodayAvailability(q('#start-batch'),clock,(state.data.settings.model_profiles||[]).length>0);
-  q('.run-toolbar > span').textContent=clock
-    ? `${clock.is_trading_day?'交易日 '+clock.trade_date:'今日休市 · 下次交易日 '+clock.next_trade_date} · ${clock.today_message||''}`
+  q('.run-toolbar > span').innerHTML=clock
+    ? `<span class="session-date">${esc(clock.is_trading_day?clock.trade_date:clock.next_trade_date)}</span><span class="session-caption">${clock.is_trading_day?'交易日':'今日休市 · 下次交易日'}</span><span class="session-note">${esc(clock.today_message||'')}</span>`
     : '正在核验美东交易日与盘前时段';
   updatePrimaryAction();
 }

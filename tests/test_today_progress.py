@@ -174,12 +174,12 @@ const window={showCandidate(){}};const document={activeElement:null};
 let renderEditor=()=>{},renderHistory=()=>{},renderBatch=()=>{},loadSkill=()=>{},renderRun=()=>{},
     showPage=()=>{},saveDraft=()=>{},estimate=()=>{};
 const startBatch=()=>{},tickLocalClock=()=>{},setInterval=()=>{},esc=String,qa=()=>[],versionKey=v=>v.author+'/'+v.version_id,selectedVersions=()=>[],api=async()=>({models:[]});
-const nodes={};const q=s=>nodes[s]||=( {parentElement:{prepend(){}},classList:{toggle(){}},contains(){return false},replaceWith(){},disabled:false,textContent:'',innerHTML:''} );
+const nodes={};const q=s=>nodes[s]||=( {parentElement:{prepend(){}},classList:{toggle(){}},setAttribute(){},contains(){return false},replaceWith(){},disabled:false,textContent:'',innerHTML:''} );
 const state={runSelections:null,data:{settings:{model_profiles:[{model:'fixture',profile_id:'p'}]},
  versions:[],jobs:[],clock:{today_available:false,is_trading_day:false,next_trade_date:'2026-09-14',today_message:'今日休市；不启动今日研究。'}}};
 ''' + (root/'workbench.js').read_text() + '''
 renderAutomatic=()=>{};renderRun();
-console.log(JSON.stringify({disabled:q('#start-batch').disabled,reason:q('.run-toolbar > span').textContent}));
+console.log(JSON.stringify({disabled:q('#start-batch').disabled,reason:q('.run-toolbar > span').innerHTML}));
 '''
         value = json.loads(subprocess.check_output(['node','-'], input=source, text=True))
         self.assertTrue(value['disabled'])

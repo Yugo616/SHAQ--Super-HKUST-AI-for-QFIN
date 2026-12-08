@@ -253,6 +253,8 @@ class LabService:
         """Start one credential-free price/result refresh across app instances."""
         now = datetime.now(ET)
         prior = self.result_refresh_status()
+        if prior.get('status') == 'running':
+            return {**prior, 'status': 'already_running'}
         retry_at = prior.get('next_retry_at')
         automatic_retry = False
         if not manual and retry_at:
@@ -303,10 +305,24 @@ class LabService:
             from .minute_settlements import (load_settlement_attempts,
                                              record_settlement_attempt,
                                              settlement_due_dates)
+            from datetime import date
+            attempts = load_settlement_attempts(self.paths.research_root)
+            possible = []
+            for root in self.paths.batches_root.glob('LAB-*'):
+                try:
+                    day = date.fromisoformat(root.name[4:14]).isoformat()
+                except ValueError:
+                    continue
+                possible.append({'trade_date': day})
+            # This is a conservative clock-only gate: unknown rows count as
+            # unfinished. Full evidence/account validation still runs whenever
+            # a date can be due. Repeated idle wakeups do no history scan.
+            if not settlement_due_dates(possible, now, attempts, app_open=True):
+                return {'status': 'not_due', 'eligible_dates': []}
             rows = self.dashboard.overview().get('daily_results', [])
             eligible_dates = settlement_due_dates(
                 self.dashboard.account_rows(rows), now,
-                load_settlement_attempts(self.paths.research_root), app_open=True)
+                attempts, app_open=True)
             if not eligible_dates:
                 return {'status': 'not_due', 'eligible_dates': []}
         lock = FileLock(
@@ -511,7 +527,7 @@ class LabService:
                 "free_bytes": storage.free,
                 "total_bytes": storage.total,
             },
-            "dashboard": self.dashboard.overview() if include_history else {"loading": True},
+            "dashboard": self.dashboard.overview() if include_history else self.dashboard.cached_overview(),
             "data_status": self.data_status(),
             "jobs": self.job_statuses(),
             "result_refresh": self.result_refresh_status(),

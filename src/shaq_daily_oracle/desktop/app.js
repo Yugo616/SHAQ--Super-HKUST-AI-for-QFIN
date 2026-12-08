@@ -207,7 +207,7 @@ async function loadState(showError=true,method='get_lab_state'){
   }catch(e){
     if(load.request===request){
       if(state.data?.dashboard?.loading){
-        state.data.dashboard={loading:false,load_error:true};
+        state.data.dashboard={...state.data.dashboard,loading:false,load_error:true};
         if(state.page==='history')renderPage();
       }
       if(showError)notice(e.message,true);
