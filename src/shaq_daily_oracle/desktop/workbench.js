@@ -307,7 +307,7 @@ function updateRunClockStatus(){
   const clock=state.data.clock;if(!q('#start-batch'))return;
   SHAQProgress.applyTodayAvailability(q('#start-batch'),clock,(state.data.settings.model_profiles||[]).length>0);
   q('.run-toolbar > span').innerHTML=clock
-    ? `<span class="session-date">${esc(clock.is_trading_day?clock.trade_date:clock.next_trade_date)}</span><span class="session-caption">${clock.is_trading_day?'交易日':'今日休市 · 下次交易日'}</span><span class="session-note">${esc(clock.today_message||'')}</span>`
+    ? `<span class="session-date">${esc(clock.is_trading_day?clock.trade_date:clock.next_trade_date)}</span><span class="session-caption" title="${esc(clock.today_message||'')}">${clock.is_trading_day?'交易日':'今日休市 · 下次交易日'}</span>`
     : '正在核验美东交易日与盘前时段';
   updatePrimaryAction();
 }
