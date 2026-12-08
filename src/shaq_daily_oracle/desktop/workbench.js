@@ -11,7 +11,15 @@ function bindAnalysisModel(profileId,modelId,statusId,refreshId,choice,onChange=
   const connection=q(profileId),model=q(modelId),status=q(statusId),refresh=q(refreshId);
   if(!connection||!model)return;
   const profiles=state.data.settings.model_profiles||[];
-  connection.innerHTML=profiles.map(p=>`<option value="${esc(p.profile_id)}">${esc(SHAQConnections.connectionLabel(p,profiles))}</option>`).join('');
+  const available=qa('.connection-choice').filter(button=>{
+    const protocols=button.dataset.protocol?[button.dataset.protocol]:
+      [...q('#model-form').elements.protocol.options].map(option=>option.value);
+    return !profiles.some(profile=>protocols.includes(profile.protocol));
+  });
+  connection.innerHTML=(profiles.length?'':'<option value="" disabled>选择连接</option>')+
+    profiles.map(p=>`<option value="${esc(p.profile_id)}">${esc(SHAQConnections.connectionLabel(p,profiles))}</option>`).join('')+
+    (available.length?'<optgroup label="添加连接">'+available.map(button=>
+      `<option value="" data-connection-action="${esc(button.id)}">${esc(button.querySelector('b').textContent)}…</option>`).join('')+'</optgroup>':'');
   connection.value=choice.profile_id;
   const generation=model.pickerGeneration=(model.pickerGeneration||0)+1;
   const current=()=>model.isConnected&&model.pickerGeneration===generation;
@@ -39,6 +47,14 @@ function bindAnalysisModel(profileId,modelId,statusId,refreshId,choice,onChange=
     return task;
   };
   connection.onchange=()=>{
+    const action=connection.selectedOptions?.[0]?.dataset?.connectionAction;
+    if(action){
+      connection.value=choice.profile_id;
+      q('#setup').classList.remove('hidden');
+      q('#'+action).click();
+      q('#model-step').scrollIntoView({block:'start'});
+      return;
+    }
     choice.profile_id=connection.value;
     choice.model=state.data.settings.model_profiles?.find(p=>p.profile_id===connection.value)?.model||'';
     void load();

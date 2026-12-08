@@ -46,8 +46,8 @@
         <section id="github-step"><b>2</b><div><h3>登录团队 GitHub</h3><div id="github-setup"></div></div></section>
         <section id="model-step"><b>1</b><div><h3>连接分析模型</h3>
           <div class="connection-choices">
-            <button class="connection-choice" id="connect-codex" type="button"><b>连接 Codex</b><span>使用此电脑已登录的 ChatGPT / Codex</span></button>
-            <button class="connection-choice" id="connect-claude" type="button"><b>连接 Claude Code</b><span>使用此电脑已安装并登录的 Claude Code</span></button>
+            <button class="connection-choice" id="connect-codex" type="button" data-protocol="codex-cli"><b>连接 Codex</b><span>使用此电脑已登录的 ChatGPT / Codex</span></button>
+            <button class="connection-choice" id="connect-claude" type="button" data-protocol="claude-code"><b>连接 Claude Code</b><span>使用此电脑已安装并登录的 Claude Code</span></button>
             <button class="connection-choice" id="show-api-form" type="button"><b>连接 API</b><span>官方 API 或兼容中转站</span></button>
           </div><p id="model-status" class="inline-status" role="status"></p>
           <form id="local-model-form" class="form-grid hidden">

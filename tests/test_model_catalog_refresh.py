@@ -12,6 +12,7 @@ class ModelCatalogRefreshTests(unittest.TestCase):
         source = (DESKTOP / 'connections.js').read_text()
         if workbench:
             source += '\n' + (DESKTOP / 'workbench.js').read_text().split('const formalState=')[0]
+            source += '\nglobalThis.qa=()=>[];'
         run = subprocess.run(['node', '-'], input=source + '\n' + body,
                              capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -25,6 +26,50 @@ console.log(JSON.stringify(picker.value));})();''')
         self.assertEqual(result['model'], '')
         self.assertIn('retired', result.get('message', ''))
         self.assertEqual([m['id'] for m in result['models']], ['new'])
+
+    def test_unconfigured_connections_remain_reachable_without_changing_run_choice(self):
+        result = self.node('''(async()=>{
+const opened=[],nodes={};
+globalThis.q=id=>nodes[id]||={isConnected:true,value:'',innerHTML:'',elements:{protocol:{options:[]}},
+ classList:{remove(name){opened.push([id,name])}},scrollIntoView(){}};
+const buttons=[['connect-codex','codex-cli','连接 Codex'],['connect-claude','claude-code','连接 Claude Code'],
+ ['show-api-form','','连接 API']].map(([id,protocol,label])=>({id,dataset:{protocol},querySelector:()=>({textContent:label})}));
+globalThis.qa=selector=>selector==='.connection-choice'?buttons:[];
+q('#model-form').elements.protocol.options=[{value:'openai-responses'},{value:'anthropic-messages'}];
+q('#connect-claude').click=()=>opened.push('claude');q('#show-api-form').click=()=>opened.push('api');
+globalThis.esc=v=>v;globalThis.state={data:{settings:{model_profiles:[{profile_id:'mine',protocol:'codex-cli',model:'known'}]}}};
+let calls=0;globalThis.api=async()=>{calls++;return {models:[{id:'known',label:'Known'}]}};
+const choice={profile_id:'mine',model:'known'};await bindAnalysisModel('#profile','#model','#status','#refresh',choice);
+const options=q('#profile').innerHTML;
+q('#profile').value='';q('#profile').selectedOptions=[{dataset:{connectionAction:'connect-claude'}}];q('#profile').onchange();
+q('#profile').value='';q('#profile').selectedOptions=[{dataset:{connectionAction:'show-api-form'}}];q('#profile').onchange();
+console.log(JSON.stringify({options,opened,choice,selected:q('#profile').value,model:q('#model').value,calls}));})();''', workbench=True)
+        self.assertIn('data-connection-action="connect-claude"', result['options'])
+        self.assertIn('data-connection-action="show-api-form"', result['options'])
+        self.assertNotIn('data-connection-action="connect-codex"', result['options'])
+        self.assertEqual(result['choice'], {'profile_id': 'mine', 'model': 'known'})
+        self.assertEqual(result['selected'], 'mine')
+        self.assertEqual(result['model'], 'known')
+        self.assertEqual(result['calls'], 1)
+        self.assertIn('claude', result['opened'])
+        self.assertIn('api', result['opened'])
+
+    def test_saved_connections_use_their_catalog_without_duplicate_setup_entries(self):
+        result = self.node('''(async()=>{
+const nodes={};globalThis.q=id=>nodes[id]||={isConnected:true,value:'',innerHTML:'',elements:{protocol:{options:[]}}};
+const buttons=[['connect-codex','codex-cli'],['connect-claude','claude-code'],['show-api-form','']]
+ .map(([id,protocol])=>({id,dataset:{protocol},querySelector:()=>({textContent:id})}));
+globalThis.qa=selector=>selector==='.connection-choice'?buttons:[];
+q('#model-form').elements.protocol.options=[{value:'openai-responses'}];
+globalThis.esc=v=>v;globalThis.state={data:{settings:{model_profiles:[
+ {profile_id:'code',protocol:'codex-cli',model:'c'}, {profile_id:'claude',protocol:'claude-code',model:'a'},
+ {profile_id:'api',protocol:'openai-responses',model:'b'}]}}};
+const calls=[];globalThis.api=async(name,protocol)=>{calls.push([name,protocol]);return {models:[{id:'a',label:'A'}]}};
+const choice={profile_id:'claude',model:'a'};await bindAnalysisModel('#profile','#model','#status','#refresh',choice);
+console.log(JSON.stringify({options:q('#profile').innerHTML,choice,calls}));})();''', workbench=True)
+        self.assertNotIn('data-connection-action=', result['options'])
+        self.assertEqual(result['choice'], {'profile_id': 'claude', 'model': 'a'})
+        self.assertEqual(result['calls'], [['list_local_models', 'claude-code']])
 
     def test_quiet_refresh_keeps_options_and_accepts_new_models(self):
         result = self.node('''(async()=>{
