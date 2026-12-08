@@ -130,7 +130,7 @@ class CollectionRecoveryTests(unittest.TestCase):
             def start_batch(self, **kwargs):
                 calls.append(kwargs)
                 return {'job_id': 'job-fixture', 'status': 'queued'}
-            def job_statuses(self):
+            def job_statuses(self, **kwargs):
                 return [terminal]
             def refresh_labels_if_due(self):
                 calls.append('price_refresh')

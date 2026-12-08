@@ -21,7 +21,7 @@ class DesktopBootstrapTests(unittest.TestCase):
             service.history_linked_versions = unavailable
             service.dashboard = SimpleNamespace(overview=unavailable, cached_overview=lambda: {'loading': True})
             service.data_status = lambda: {'status': 'available'}
-            service.job_statuses = lambda: []
+            service.job_statuses = lambda **kwargs: []
             service.result_refresh_status = lambda: {'status': 'idle'}
             with patch('shaq_daily_oracle.lab_service.today_collection_status', return_value={'today_started': False}):
                 state = service.state(include_history=False)

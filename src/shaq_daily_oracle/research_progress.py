@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -10,6 +10,7 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from filelock import FileLock, Timeout
+from .hashing import file_revision
 
 
 ET = ZoneInfo("America/New_York")
@@ -40,6 +41,7 @@ class ResearchProgressLog:
         self.path = path
         self.clock = clock or (lambda: datetime.now(ET).isoformat())
         self._thread_lock = threading.Lock()
+        self._append_cache = None
 
     def append(self, *, stage: str, batch_id: str = "", **fields: Any) -> dict[str, Any] | None:
         if _FORBIDDEN & fields.keys():
@@ -59,14 +61,19 @@ class ResearchProgressLog:
             self._thread_lock.release()
             return None
         try:
-            previous = self.read()
-            sequence = len(previous) + 1
+            try:
+                revision = file_revision(self.path)
+            except OSError:
+                revision = None
+            if self._append_cache is None or self._append_cache[0] != revision:
+                previous = self.read()
+                attempts = Counter((row.get('call_id'), row.get('variant_key'))
+                                   for row in previous if row.get('stage') == 'call_requested')
+                self._append_cache = (revision, len(previous), attempts)
+            _, count, attempts = self._append_cache
+            sequence = count + 1
             if fields.get("call_id") and "attempt" not in fields:
-                fields["attempt"] = 1 + sum(
-                    row.get("stage") == "call_requested"
-                    and row.get("call_id") == fields["call_id"]
-                    and row.get("variant_key") == fields.get("variant_key") for row in previous
-                )
+                fields["attempt"] = 1 + attempts[(fields['call_id'], fields.get('variant_key'))]
             event = {
                 "schema_version": 1,
                 "sequence": sequence,
@@ -75,9 +82,18 @@ class ResearchProgressLog:
                 "batch_id": str(batch_id),
                 **fields,
             }
-            with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(event, sort_keys=True, ensure_ascii=False) + "\n")
+            with self.path.open("a+b") as handle:
+                # Preserve an interrupted tail, but do not concatenate the next
+                # valid event onto it and lose that new event during recovery.
+                if handle.tell():
+                    handle.seek(-1, 2)
+                    if handle.read(1) != b'\n':
+                        handle.write(b'\n')
+                handle.write((json.dumps(event, sort_keys=True, ensure_ascii=False) + "\n").encode('utf-8'))
                 handle.flush()
+            if event.get('stage') == 'call_requested':
+                attempts[(event.get('call_id'), event.get('variant_key'))] += 1
+            self._append_cache = (file_revision(self.path), count + 1, attempts)
             return event
         finally:
             lock.release()

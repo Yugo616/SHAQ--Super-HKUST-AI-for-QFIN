@@ -290,7 +290,8 @@ def run_research_worker(paths):
         job = lab.start_batch(selections=value["selections"], model_profile_id=value["model_profile_id"],
                               **({'model': value['model']} if value.get('model') else {}))
         while True:
-            current = next((x for x in lab.job_statuses() if x["job_id"] == job["job_id"]), job)
+            current = next((x for x in lab.job_statuses(include_historical_progress=False)
+                            if x["job_id"] == job["job_id"]), job)
             _atomic_json(paths.research_root / "schedule_status.json", {"message": current.get("message", "运行中"), "heartbeat": datetime.now(ET).isoformat()})
             if current["status"] not in {"queued", "running"}:
                 result = {**current, 'collection_recovery_count': recovery_count}

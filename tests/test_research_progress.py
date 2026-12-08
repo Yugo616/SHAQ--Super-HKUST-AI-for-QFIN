@@ -12,6 +12,62 @@ from shaq_daily_oracle.research_progress import ResearchProgressLog, safe_observ
 
 
 class ResearchProgressLogTests(unittest.TestCase):
+    def test_append_reuses_counts_but_observes_another_writer_and_replacement(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            log = ResearchProgressLog(Path(tmp)/'events.jsonl')
+            with patch.object(log, 'read', wraps=log.read) as read:
+                events = [log.append(stage='call_requested', call_id='call', variant_key='main')
+                          for _ in range(4)]
+                self.assertEqual(read.call_count, 1)
+            self.assertEqual([e['sequence'] for e in events], [1,2,3,4])
+            self.assertEqual([e['attempt'] for e in events], [1,2,3,4])
+            other = ResearchProgressLog(log.path)
+            self.assertEqual(other.append(stage='call_requested', call_id='call', variant_key='main')['attempt'], 5)
+            self.assertEqual(log.append(stage='call_requested', call_id='call', variant_key='main')['attempt'], 6)
+            log.path.write_text(json.dumps(events[0])+'\n')
+            reset = log.append(stage='call_requested', call_id='call', variant_key='main')
+            self.assertEqual((reset['sequence'], reset['attempt']), (2,2))
+
+    def test_append_after_partial_tail_preserves_bytes_and_new_event(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = ResearchProgressLog(Path(tmp)/'events.jsonl')
+            first = log.append(stage='preparation')
+            with log.path.open('ab') as out:
+                out.write(b'{"broken":')
+            before = log.path.read_bytes()
+            second = log.append(stage='screening')
+            self.assertTrue(log.path.read_bytes().startswith(before))
+            self.assertEqual(log.read(), [first,second])
+
+    def test_home_keeps_all_job_metadata_but_loads_old_progress_on_demand(self):
+        from datetime import datetime
+        from unittest.mock import patch
+        from zoneinfo import ZoneInfo
+        from shaq_daily_oracle.lab_service import LabService
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); (root/'jobs').mkdir()
+            for name, day in [('old','2026-12-07'),('today','2026-12-08')]:
+                (root/'jobs'/f'job-{name}.json').write_text(json.dumps(dict(
+                    job_id=f'job-{name}',batch_id=f'LAB-{day}-{name}',status='complete',
+                    started_at_et=f'{day}T08:35:00-05:00')))
+            lab = LabService.__new__(LabService)
+            lab.paths=SimpleNamespace(research_root=root);lab.jobs={};lab.jobs_lock=threading.Lock()
+            seen=[]
+            def read(log):
+                seen.append(log.path.name)
+                return [dict(sequence=1,stage='preparation')]
+            with patch('shaq_daily_oracle.lab_service.datetime', wraps=datetime) as clock, \
+                    patch.object(ResearchProgressLog,'read_display',read):
+                clock.now.return_value=datetime(2026,12,8,10,tzinfo=ZoneInfo('America/New_York'))
+                rows=lab.job_statuses(include_historical_progress=False)
+                self.assertEqual({r['job_id'] for r in rows},{'job-old','job-today'})
+                self.assertEqual(seen,['job-today-research.jsonl'])
+                self.assertNotIn('research_progress',next(r for r in rows if r['job_id']=='job-old'))
+                old=lab.job_statuses(batch_id='LAB-2026-12-07-old')
+                self.assertEqual(old[0]['research_progress'][0]['sequence'],1)
+                self.assertEqual(seen[-1],'job-old-research.jsonl')
+
     def test_parallel_variants_keep_both_task_plans(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:

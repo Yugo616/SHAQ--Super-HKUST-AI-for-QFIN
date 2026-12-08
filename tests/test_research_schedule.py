@@ -86,7 +86,7 @@ class ResearchScheduleTests(unittest.TestCase):
             def start_batch(self, **kwargs):
                 selected.append(kwargs)
                 return {'job_id':'chosen','status':'complete'}
-            def job_statuses(self):
+            def job_statuses(self, **kwargs):
                 return [{'job_id':'chosen','status':'complete'}]
         with tempfile.TemporaryDirectory() as directory:
             paths = SimpleNamespace(research_root=Path(directory))
@@ -119,7 +119,7 @@ class ResearchScheduleTests(unittest.TestCase):
             def start_batch(self, **kwargs):
                 calls.append('forecast')
                 return {'job_id': 'forecast', 'status': 'queued'}
-            def job_statuses(self):
+            def job_statuses(self, **kwargs):
                 return [{'job_id': 'forecast', 'status': 'complete'}]
         with tempfile.TemporaryDirectory() as directory:
             paths = SimpleNamespace(research_root=Path(directory))

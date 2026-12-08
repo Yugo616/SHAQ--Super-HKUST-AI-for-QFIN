@@ -529,7 +529,7 @@ class LabService:
             },
             "dashboard": self.dashboard.overview() if include_history else self.dashboard.cached_overview(),
             "data_status": self.data_status(),
-            "jobs": self.job_statuses(),
+            "jobs": self.job_statuses(include_historical_progress=False),
             "result_refresh": self.result_refresh_status(),
         }
 
@@ -569,9 +569,9 @@ class LabService:
             jobs = cached['jobs']
             if any(observed_job_status(root, row).get('status') != row.get('status')
                    for row in jobs if row.get('status') in {'queued', 'running'}):
-                jobs = self.job_statuses()
+                jobs = self.job_statuses(include_historical_progress=False)
         else:
-            jobs = self.job_statuses()
+            jobs = self.job_statuses(include_historical_progress=False)
         current = sha256_payload({'source': source,
             'live_jobs': [(row.get('job_id'), row.get('status'), row.get('live_state')) for row in jobs],
         })
@@ -1664,7 +1664,8 @@ class LabService:
                 continue
         return versions
 
-    def job_statuses(self, *, batch_id: str | None = None) -> list[dict[str, Any]]:
+    def job_statuses(self, *, batch_id: str | None = None,
+                     include_historical_progress: bool = True) -> list[dict[str, Any]]:
         from .job_corrections import corrected_status, observed_job_status
         from .research_progress import summarize_job
         stored = {}
@@ -1686,6 +1687,7 @@ class LabService:
             stored.update({key: dict(value) for key, value in self.jobs.items()})
         if batch_id is not None:
             stored = {key: row for key, row in stored.items() if row.get('batch_id') == batch_id}
+        today = datetime.now(ET).date()
         for job_id, row in stored.items():
             row = observed_job_status(self.paths.research_root, corrected_status(self.paths.research_root, row))
             if (not row.get('model') and row.get('model_profile_id')
@@ -1704,6 +1706,16 @@ class LabService:
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
             stored[job_id] = row
+            try:
+                started = datetime.fromisoformat(row.get('started_at_et', ''))
+                current = started.tzinfo is None or started.astimezone(ET).date() == today
+            except (TypeError, ValueError):
+                current = True
+            if (not include_historical_progress and batch_id is None and not current
+                    and row.get('status') not in {'queued', 'running'}):
+                # The workbench shows today's progress. Historical replay asks
+                # for its batch explicitly and still reads every original event.
+                continue
             row["research_progress"] = ResearchProgressLog(
                 self.paths.research_root / "jobs" / f"{job_id}-research.jsonl"
             ).read_display()

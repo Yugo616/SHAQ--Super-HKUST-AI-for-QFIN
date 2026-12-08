@@ -73,7 +73,7 @@ class BackgroundLifecycleTests(unittest.TestCase):
             lab.dashboard.overview.return_value = {}
             lab.history_linked_versions = lambda: []
             lab.data_status = lambda: {}
-            lab.job_statuses = lambda: []
+            lab.job_statuses = lambda **kwargs: []
             lab.result_refresh_status = lambda: {}
             lab.start_result_refresh = Mock()
             lab.state()
