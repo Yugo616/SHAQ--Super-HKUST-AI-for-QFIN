@@ -195,7 +195,12 @@ class ResearchDashboardIndex:
         stamps = []
         for path in sorted(set(paths)):
             stamps.append(file_revision(path))
-        return tuple(stamps)
+        # Keep one bounded token per verified detail instead of retaining every
+        # dependency's path/stat tuple in the LRU. JSON boundaries preserve the
+        # exact ordered fields; ASCII escaping also supports POSIX byte names.
+        encoded = json.dumps(stamps, ensure_ascii=True, separators=(',', ':'),
+                             allow_nan=False).encode('ascii')
+        return hashlib.sha256(encoded).hexdigest()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database)

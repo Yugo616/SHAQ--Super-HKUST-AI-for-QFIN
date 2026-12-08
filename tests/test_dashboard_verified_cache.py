@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +12,35 @@ from shaq_daily_oracle.research_dashboard import ResearchDashboardIndex, Researc
 
 
 class VerifiedDetailCacheTests(unittest.TestCase):
+    def test_revision_token_storage_stays_bounded_as_evidence_files_grow(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            batch, _ = self.make_batch(root)
+            view = ResearchDashboardIndex(batches_root=root/'batches', database=root/'index.sqlite3')
+            first = view._detail_signature(batch)
+            folder = root/'batches'/batch/'additional_diagnostics'
+            folder.mkdir()
+            for number in range(100):
+                (folder/f'{number}.json').write_text('{}')
+            later = view._detail_signature(batch)
+            self.assertNotEqual(first, later)
+            self.assertEqual(sys.getsizeof(first), sys.getsizeof(later))
+            self.assertEqual(later, view._detail_signature(batch))
+
+    def test_revision_token_preserves_surrogate_file_names(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            batch, _ = self.make_batch(root)
+            view = ResearchDashboardIndex(batches_root=root/'batches', database=root/'index.sqlite3')
+            # APFS/NTFS need not permit these names; the revision encoding must
+            # still handle Python's lossless POSIX filename representation.
+            with patch('shaq_daily_oracle.research_dashboard.file_revision',
+                       return_value=('source-\udc80', 1, 2, 3, 4, 5)):
+                first = view._detail_signature(batch)
+            with patch('shaq_daily_oracle.research_dashboard.file_revision',
+                       return_value=('source-\udc81', 1, 2, 3, 4, 5)):
+                self.assertNotEqual(first, view._detail_signature(batch))
+
     def test_concurrent_rebuild_cannot_mix_index_and_verified_details(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
