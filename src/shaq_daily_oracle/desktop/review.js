@@ -146,6 +146,12 @@ if(typeof document!=='undefined'){
   };
 
   renderHistory=function(){
+    if(state.data.dashboard.loading||state.data.dashboard.load_error){
+      const failed=state.data.dashboard.load_error;
+      q('#history').innerHTML=`<section class="sheet" role="status"><p>${failed?'历史记录暂未载入，请重试。':'正在读取历史记录，你可以先使用其他页面。'}</p>${failed?'<button class="secondary" id="retry-history">重试</button>':''}</section>`;
+      if(failed)q('#retry-history').onclick=()=>{state.data.dashboard={loading:true};renderHistory();void load();};
+      return;
+    }
     const all=state.data.dashboard.daily_results||[],versions=state.data.versions||[];
     const accounts=state.data.dashboard.balance_preview||state.data.dashboard.virtual_accounts||{},filters=wb.filters;
     const identities=new Map(all.map(row=>{const meta=historyIdentity(row);return [meta.filter_key,meta.method_name]}));

@@ -69,12 +69,38 @@ class MinuteStore:
         self.root = root
         self._snapshot_cache = OrderedDict()
         self._snapshot_lock = threading.Lock()
+        self._observation_index_cache = None
 
     def _observation_signature(self):
         result = []
         for path in sorted(self.root.glob('*/observations/*.json')):
             result.append(file_revision(path))
         return tuple(result)
+
+    @staticmethod
+    def _read_verified_observation(path):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        unsigned = {k: v for k, v in document.items() if k != 'observation_sha256'}
+        if sha256_payload(unsigned) != path.stem or document.get('observation_sha256') != path.stem:
+            raise ValueError('Minute observation hash mismatch')
+        return document
+
+    def _verified_observation_index(self):
+        """Share verification across dates without retaining every minute bar."""
+        signature = self._observation_signature()
+        cached = self._observation_index_cache
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        self._observation_index_cache = None
+        index = []
+        for path in self.root.glob('*/observations/*.json'):
+            document = self._read_verified_observation(path)
+            index.append((path, document['trade_date'], document['provider'],
+                          frozenset(document['symbols'])))
+        if signature != self._observation_signature():
+            raise ValueError('Minute observations changed during verification; retry')
+        self._observation_index_cache = (signature, tuple(index))
+        return self._observation_index_cache[1]
 
     def observe(self, trade_date, symbols, records, *, provider, observed_at,
                 fresh_provider_read=True):
@@ -161,15 +187,11 @@ class MinuteStore:
                         provider=provider, records={}, targets={}, observation_hashes=[],
                         correction=False, execution_sha256=sha256_payload({}), captured_at_et=None)
         observations = []
-        for path in self.root.glob('*/observations/*.json'):
-            document = json.loads(path.read_text(encoding="utf-8"))
-            unsigned = {k: v for k, v in document.items() if k != 'observation_sha256'}
-            if sha256_payload(unsigned) != path.stem or document.get('observation_sha256') != path.stem:
-                raise ValueError('Minute observation hash mismatch')
-            if (document['trade_date'] == trade_date and document['provider'] == provider
-                    and set(symbols).issubset(document['symbols'])
+        for path, day, source, observed_symbols in self._verified_observation_index():
+            if (day == trade_date and source == provider
+                    and set(symbols).issubset(observed_symbols)
                     and (_observation_hashes is None or path.stem in _observation_hashes)):
-                observations.append(document)
+                observations.append(self._read_verified_observation(path))
         observations.sort(key=lambda row: (_stamp(row['captured_at_et']), row['observation_sha256']))
         base = dict(provider=provider, interval='1m', price_adjustment='unadjusted',
                     session_scope='US_regular_session', trade_date=trade_date, symbols=symbols,

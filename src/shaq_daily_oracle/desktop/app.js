@@ -178,12 +178,12 @@ async function load(showError=true){
   });
   return load.pending;
 }
-async function loadState(showError=true){
+async function loadState(showError=true,method='get_lab_state'){
   const request=(load.request||0)+1;load.request=request;
   const activityRevision=state.activityRevision;
   const replay=q('#replay-modal')?.open?state.replay:null,replayGeneration=state.replayGeneration||0;
   try{
-    const value=await api('get_lab_state');if(load.request!==request)return;
+    const value=await api(method);if(load.request!==request)return;
     // Lightweight progress can advance while the history files are verified.
     // Keep that live state without discarding the completed history response.
     if(state.activityRevision!==activityRevision&&state.data){
@@ -197,14 +197,23 @@ async function loadState(showError=true){
     const pageChanged=pageSnapshot(state.data,state.page)!==pageSnapshot(value,state.page);
     const settingsChanged=JSON.stringify(state.data?.settings)!==JSON.stringify(value.settings);
     state.data=value;render(pageChanged,settingsChanged);restore();restoreSetup();
-    if(typeof SHAQReplayCache!=='undefined')void SHAQReplayCache.warm(value.dashboard);
+    if(!value.dashboard?.loading&&typeof SHAQReplayCache!=='undefined')void SHAQReplayCache.warm(value.dashboard);
     if(typeof refreshRunProgress==='function')refreshRunProgress();
     window.scrollTo?.(0,pageScroll);
     if(replay&&state.replay===replay&&state.replayGeneration===replayGeneration&&q('#replay-modal')?.open){
       await loadBatch(replay.batchId,replay.key,replay.symbol,true);
     }
     return true;
-  }catch(e){if(showError&&load.request===request)notice(e.message,true);return false}
+  }catch(e){
+    if(load.request===request){
+      if(state.data?.dashboard?.loading){
+        state.data.dashboard={loading:false,load_error:true};
+        if(state.page==='history')renderPage();
+      }
+      if(showError)notice(e.message,true);
+    }
+    return false;
+  }
 }
 function pageSnapshot(data,page){
   if(!data)return '';
@@ -330,8 +339,22 @@ function tickLocalClock(now=new Date()){
   if(element)element.textContent='本地 '+now.toLocaleTimeString('zh-CN',{hour12:false});
   if(typeof state!=='undefined'&&state.data&&typeof SHAQProgress!=='undefined')SHAQProgress.updateClocks(state.data.jobs||[],now.toISOString());
 }
-async function startDesktop(){if(await load()){await api('confirm_desktop_ready');void api('check_result_refresh_due').catch(()=>{});}}
-qa('.nav').forEach(b=>b.onclick=()=>showPage(b.dataset.page));q('#refresh-button').onclick=async()=>{try{const value=await api('refresh_prices_and_results');state.data.result_refresh=value;render(false,false);await load(false)}catch(e){notice(e.message,true)}};window.addEventListener('pywebviewready',()=>startDesktop().catch(e=>notice(e.message,true)));setInterval(async()=>{try{await api('check_result_refresh_due')}catch(e){}},60*1000);
+async function checkResultRefreshDue(){
+  // Due checks also verify history. Do not queue another full scan while
+  // loading the page or while the previous automatic check is still running.
+  if(!state.data||state.data.dashboard?.loading||load.pending||checkResultRefreshDue.pending)return;
+  checkResultRefreshDue.pending=true;
+  try{await api('check_result_refresh_due')}catch(error){}
+  finally{checkResultRefreshDue.pending=false}
+}
+async function startDesktop(){
+  if(await loadState(true,'get_lab_bootstrap_state')){
+    if(typeof bindModelCatalogSync==='function')bindModelCatalogSync();
+    await api('confirm_desktop_ready');
+    void load(false).then(ready=>{if(ready)void checkResultRefreshDue();});
+  }
+}
+qa('.nav').forEach(b=>b.onclick=()=>showPage(b.dataset.page));q('#refresh-button').onclick=async()=>{try{const value=await api('refresh_prices_and_results');state.data.result_refresh=value;render(false,false);await load(false)}catch(e){notice(e.message,true)}};window.addEventListener('pywebviewready',()=>startDesktop().catch(e=>notice(e.message,true)));setInterval(()=>void checkResultRefreshDue(),60*1000);
 window.addEventListener('shaq:activity',event=>applyDesktopActivity(event.detail));
 window.addEventListener('shaq:activity-status',event=>{const target=q('#activity-status');if(target)target.textContent=event.detail.connected?'':'进度连接恢复中，分析继续运行。';});
 setInterval(()=>tickLocalClock(),1000);

@@ -485,7 +485,7 @@ class LabService:
         profile = DataProfile.from_dict(self.settings.load()['data_profile'])
         return prepare_research_history(self.paths, profile, now=now, deadline_et=deadline)
 
-    def state(self) -> dict[str, Any]:
+    def state(self, *, include_history: bool = True) -> dict[str, Any]:
         now = datetime.now(ET)
         settings = self.settings.public_settings()
         storage = shutil.disk_usage(self.paths.research_root)
@@ -504,14 +504,14 @@ class LabService:
                 "requires_separate_setup": True,
             },
             "settings": settings,
-            "versions": self.history_linked_versions(),
+            "versions": self.history_linked_versions() if include_history else self.registry.selectable_versions(),
             "drafts": drafts,
             "skill_explanations": SKILL_EXPLANATIONS,
             "storage": {
                 "free_bytes": storage.free,
                 "total_bytes": storage.total,
             },
-            "dashboard": self.dashboard.overview(),
+            "dashboard": self.dashboard.overview() if include_history else {"loading": True},
             "data_status": self.data_status(),
             "jobs": self.job_statuses(),
             "result_refresh": self.result_refresh_status(),

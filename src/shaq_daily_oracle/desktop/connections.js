@@ -9,14 +9,18 @@ const SHAQConnections = {
     return profiles.filter(p=>p.protocol===profile.protocol).length>1?`${name} · ${profile.profile_id}`:name;
   },
   modelPicker(invoke, show) {
-    let request=0,value={status:'idle',profile_id:'',model:'',models:[]};
+    let request=0,selection=0,identity='',value={status:'idle',profile_id:'',model:'',models:[]};
     const publish=next=>{value=next;show(value)};
     return {
       get value(){return value},
-      async load(profile, preferred=profile?.model||'') {
+      async load(profile, preferred=profile?.model||'', {quiet=false}={}) {
         const current=++request,profile_id=profile?.profile_id||'';
+        const nextIdentity=JSON.stringify([profile_id,profile?.protocol,profile?.base_url,profile?.auth_style]);
+        const previous=value,chosenAtStart=selection;
+        const preserve=quiet&&identity===nextIdentity&&['ready','saved'].includes(previous.status);
+        identity=nextIdentity;
         let received=false;
-        publish({status:'loading',profile_id,model:'',models:[]});
+        publish(preserve?{...previous,refreshing:true}:{status:'loading',profile_id,model:'',models:[]});
         try {
           if(!profile)throw Error('请先连接模型');
           const result=['codex-cli','claude-code'].includes(profile.protocol)?
@@ -26,10 +30,19 @@ const SHAQConnections = {
           if(result.protocol&&result.protocol!==profile.protocol)throw Error('模型列表与连接不一致，请重试');
           const models=result.models||[];
           if(!models.length)throw Error('此连接未返回可选模型，请检查连接');
-          publish({status:'ready',profile_id,models,model:models.some(m=>m.id===preferred)?preferred:''});
+          const wanted=preserve&&selection!==chosenAtStart?value.model:preferred;
+          const model=models.some(m=>m.id===wanted)?wanted:'';
+          const missing=wanted||(!models.some(m=>m.id===profile.model)?profile.model:'');
+          publish({status:'ready',profile_id,models,model,
+            message:!model&&missing?`型号 ${missing} 已不在当前可选列表中，请重新选择。`:''});
         } catch(error) {
           if(current!==request)return;
           const message=SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message);
+          if(preserve&&!received){
+            publish({...previous,model:selection!==chosenAtStart?value.model:previous.model,
+              refreshing:false,message:'模型列表暂未更新，保留上次选项：'+message});
+            return;
+          }
           // A metadata outage must not replace an unsaved choice or invent alternatives.
           const saved=!received&&preferred&&preferred===profile?.model&&
             !['default','subscription-default'].includes(preferred.toLowerCase());
@@ -40,7 +53,8 @@ const SHAQConnections = {
       },
       choose(model) {
         if(!['ready','saved'].includes(value.status)||(model&&!value.models.some(m=>m.id===model)))throw Error('请选择此连接的可选模型');
-        publish({...value,model});
+        selection++;
+        publish({...value,model,message:value.refreshing?value.message:''});
       }
     };
   },
@@ -142,6 +156,7 @@ const SHAQConnections = {
 
 function showConnectionState(value) {
   const status=q('#model-status'), actions=q('#model-error-actions');
+  delete status.catalogPreviousMessage;
   status.textContent=value.message;
   status.dataset.status=value.status;
   actions.classList.toggle('hidden',value.status!=='failed');
@@ -167,6 +182,7 @@ function connectionController() {
 
 const localModelDrafts=new Map();
 let localModelCatalogRequest=0;
+let localModelCatalogPending=null;
 async function connectLocalModel(protocol) {
   lastLocalAction='catalog';
   lastConnectionProtocol=protocol;
@@ -179,18 +195,44 @@ async function connectLocalModel(protocol) {
   form.elements.model.value=localModelDrafts.get(protocol)??(saved?.model==='subscription-default'?'':saved?.model||'');
   form.classList.remove('hidden');q('#model-form').classList.add('hidden');
   q('#local-model-options').innerHTML='';
+  return refreshLocalModelCatalog();
+}
+
+function refreshLocalModelCatalog({quiet=false}={}) {
+  const form=q('#local-model-form'),protocol=form?.dataset?.protocol;
+  if(!['codex-cli','claude-code'].includes(protocol))return Promise.resolve();
+  if(quiet&&modelConnectionController?.busy)return Promise.resolve();
+  if(quiet&&localModelCatalogPending?.protocol===protocol)return localModelCatalogPending.task;
   const request=++localModelCatalogRequest;
-  showConnectionState({status:'testing',message:'正在读取可选模型（不发起分析调用）…'});
-  try {
-    const value=await api('list_local_models',protocol);
-    if(request!==localModelCatalogRequest)return;
-    q('#local-model-options').innerHTML='<option value="">请选择型号</option>'+(value.models||[]).map(m=>`<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
-    showConnectionState({status:'choosing',message:'请选择明确型号，再点击测试并保存。读取列表不会消耗分析用量。'});
-  } catch(error) {
-    if(request!==localModelCatalogRequest)return;
-    showConnectionState({status:'failed',diagnostic:error?.diagnostic,
-      message:SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message)});
-  }
+  const task=(async()=>{
+    if(!quiet)showConnectionState({status:'testing',message:'正在读取可选模型（不发起分析调用）…'});
+    try {
+      const invoke=typeof readModelCatalog==='function'?readModelCatalog:api;
+      const value=await invoke('list_local_models',protocol);
+      if(request!==localModelCatalogRequest||form.dataset.protocol!==protocol)return;
+      const select=q('#local-model-options'),selected=select.value;
+      const options='<option value="">请选择型号</option>'+(value.models||[]).map(m=>`<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
+      if(select.catalogOptions!==options||!select.innerHTML){select.innerHTML=options;select.catalogOptions=options;}
+      select.value=(value.models||[]).some(m=>m.id===selected)?selected:'';
+      const status=q('#model-status');
+      if(quiet&&status.catalogPreviousMessage!==undefined){
+        status.textContent=status.catalogPreviousMessage;delete status.catalogPreviousMessage;
+      }
+      if(!quiet)showConnectionState({status:'choosing',message:'请选择明确型号，再点击测试并保存。读取列表不会消耗分析用量。'});
+    } catch(error) {
+      if(request!==localModelCatalogRequest)return;
+      if(!quiet)showConnectionState({status:'failed',diagnostic:error?.diagnostic,
+        message:SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message)});
+      else if(!modelConnectionController?.busy){
+        const status=q('#model-status');
+        if(status.catalogPreviousMessage===undefined)status.catalogPreviousMessage=status.textContent;
+        status.textContent='模型列表暂未更新，保留上次选项：'+SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message);
+      }
+    }
+  })();
+  localModelCatalogPending={protocol,task};
+  void task.finally(()=>{if(localModelCatalogPending?.task===task)localModelCatalogPending=null});
+  return task;
 }
 
 async function saveLocalModel() {
@@ -271,6 +313,8 @@ function bindModelConnections() {
     const choice=q('#local-model-options').value;
     if(choice)q('#local-model-form').elements.model.value=choice;
   };
+  q('#local-model-options').onfocus=q('#local-model-options').onpointerdown=
+    ()=>void refreshLocalModelCatalog({quiet:true});
   q('#api-model-options').onchange=()=>{
     const choice=q('#api-model-options').value;
     if(choice)form.elements.model.value=choice;

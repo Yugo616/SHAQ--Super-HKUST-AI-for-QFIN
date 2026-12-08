@@ -18,24 +18,50 @@ function bindAnalysisModel(profileId,modelId,statusId,refreshId,choice,onChange=
   const picker=SHAQConnections.modelPicker(readModelCatalog,value=>{
     if(!current())return;
     model.disabled=!['ready','saved'].includes(value.status);
-    refresh.disabled=value.status==='loading';
-    model.innerHTML=`<option value="">${value.status==='loading'?'读取模型…':'请选择模型'}</option>`+
+    refresh.disabled=value.status==='loading'||value.refreshing===true;
+    const options=`<option value="">${value.status==='loading'?'读取模型…':'请选择模型'}</option>`+
       value.models.map(m=>`<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
+    if(model.catalogOptions!==options){model.innerHTML=options;model.catalogOptions=options;}
     model.value=value.model;
     status.textContent=value.message||'';
     status.hidden=!status.textContent;
     if(!model.disabled)Object.assign(choice,{profile_id:value.profile_id,model:value.model});
     onChange();
   });
-  const load=()=>picker.load(profiles.find(p=>p.profile_id===connection.value),choice.model);
+  let pending=null;
+  const load=(quiet=false)=>{
+    const profile=state.data.settings.model_profiles?.find(p=>p.profile_id===connection.value);
+    const identity=JSON.stringify([profile?.profile_id,profile?.protocol,profile?.base_url,profile?.auth_style]);
+    if(quiet&&pending?.identity===identity)return pending.task;
+    const task=picker.load(profile,choice.model,{quiet});
+    pending={identity,task};
+    void task.finally(()=>{if(pending?.task===task)pending=null});
+    return task;
+  };
   connection.onchange=()=>{
     choice.profile_id=connection.value;
-    choice.model=profiles.find(p=>p.profile_id===connection.value)?.model||'';
+    choice.model=state.data.settings.model_profiles?.find(p=>p.profile_id===connection.value)?.model||'';
     void load();
   };
   model.onchange=()=>picker.choose(model.value);
+  model.refreshCatalog=()=>current()?load(true):Promise.resolve();
+  model.onfocus=model.onpointerdown=()=>void model.refreshCatalog();
   refresh.onclick=()=>void load();
   return load();
+}
+function refreshAnalysisModelCatalogs(){
+  if(document.hidden)return;
+  for(const selector of ['#run-model','#auto-model-name'])void q(selector)?.refreshCatalog?.();
+  const form=q('#local-model-form'),setup=q('#setup');
+  if(form&&setup&&!setup.classList.contains('hidden')&&!form.classList.contains('hidden'))
+    void refreshLocalModelCatalog({quiet:true});
+}
+function bindModelCatalogSync(){
+  if(bindModelCatalogSync.bound)return;
+  bindModelCatalogSync.bound=true;
+  window.addEventListener('focus',refreshAnalysisModelCatalogs);
+  window.addEventListener('online',refreshAnalysisModelCatalogs);
+  document.addEventListener('visibilitychange',refreshAnalysisModelCatalogs);
 }
 const formalState=s=>({waiting:'等待开始',workflow_running:'正式流程运行中',workflow_complete:'正式流程完成',workflow_failed:'正式流程失败',connected_to_existing_worker:'已连接原后台',missed_daily_cutoff:'已错过盘前截止',session_already_recorded:'今日已完成',configuration_error:'配置错误',setup_required:'需要完成连接'}[s]||s||'等待后台回应');
 async function showFormalRun(id){try{const run=await api('get_run',id);const target=q('#formal-detail');target.innerHTML=`<h3>${esc(run.trade_date)} · 正式模拟盘</h3><p>${run.predictions.map(p=>`${esc(p.symbol)} ${dir(p.direction)}`).join('、')||'没有发布预测'} · 模拟订单 ${run.orders.length} 笔</p><label>股票 <select id="formal-symbol">${Object.keys(run.reports_by_symbol).map(s=>`<option>${esc(s)}</option>`).join('')}</select></label><div id="formal-analysis"></div>`;const draw=()=>{const symbol=q('#formal-symbol').value;q('#formal-analysis').innerHTML=(run.reports_by_symbol[symbol]||[]).map(r=>`<h4>${esc(moduleName(r.domain))} · ${dir(r.verdict)}</h4><p>${esc(r.thesis||'')}</p><p>反方：${esc(r.antithesis||'')}</p>`).join('')};q('#formal-symbol').onchange=draw;draw()}catch(e){notice(e.message,true)}}
