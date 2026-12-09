@@ -25,6 +25,7 @@ daily-oracle = "shaq_daily_oracle.cli:main"
 shaq-daily-oracle-desktop = "shaq_daily_oracle.desktop:main"
 
 [project.optional-dependencies]
+quant-research = ["cvxpy>=1.8,<2"]
 futu = ["futu-api>=10.10"]
 test = ["jsonschema>=4.21"]
 desktop = [
