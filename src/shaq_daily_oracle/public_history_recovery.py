@@ -354,12 +354,14 @@ class PublicHistoryRecovery:
             raise ValueError('invalid market recovery concurrency')
         output = {s: [] for s in symbols}
         failures = []
+        answered = False
         with ThreadPoolExecutor(max_workers=workers) as pool:
             pending = {pool.submit(self._one, s, start=start, end=end, interval=interval, prepost=prepost): s for s in symbols}
             for task in as_completed(pending):
                 symbol = pending[task]
                 try:
                     output[symbol], status = task.result()
+                    answered = True
                     detail = {'symbol': symbol, 'interval': interval, 'status': status}
                 except Exception as exc:
                     diagnostic = sanitize_diagnostic(failure_diagnostic(exc, 'history'))
@@ -369,10 +371,10 @@ class PublicHistoryRecovery:
                 self.diagnostics.append(detail)
                 safe_observe(self.primary.progress_observer, stage='data_symbol_checked',
                              source='yahoo-chart+nasdaq-public-history', **detail)
-        if failures and not any(output.values()):
+        if failures and not answered:
             # Completion order must not turn a mixed auth/protocol/resource
-            # outage into a skippable network failure. Partial successes above
-            # retain the established per-symbol isolation and diagnostics.
+            # outage into a skippable network failure. A valid empty answer is
+            # still a success; retain per-symbol isolation and diagnostics.
             diagnostics = [row['diagnostic'] for row in failures]
             diagnostic = next((d for d in diagnostics if not is_isolatable_market_group_failure(d)),
                               next((d for d in diagnostics if is_transient_diagnostic(d)), diagnostics[0]))
@@ -380,12 +382,15 @@ class PublicHistoryRecovery:
         return output
 
     def recent_intraday(self, symbols, *, cutoff):
-        rows = self.history(symbols, start=cutoff.date() - timedelta(days=5),
-                            end=cutoff.date() + timedelta(days=1),
-                            interval=self.profile.intraday_interval, prepost=True)
+        if cutoff.utcoffset() is None:
+            raise _invalid('盘前截止时刻必须包含时区。')
         interval=self.profile.intraday_interval
         if not interval.endswith('m') or not interval[:-1].isdigit():
             raise _invalid('不支持的盘前分钟周期。')
+        session_date = cutoff.astimezone(ET).date()
+        rows = self.history(symbols, start=session_date,
+                            end=session_date + timedelta(days=1),
+                            interval=interval, prepost=True)
         duration=timedelta(minutes=int(interval[:-1]))
         return {s: [r for r in values if datetime.fromisoformat(r['timestamp']) + duration <= cutoff]
                 for s, values in rows.items()}

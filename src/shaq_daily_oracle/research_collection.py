@@ -429,6 +429,8 @@ def collect_research_evidence(
         completed = 0
         returned_symbol_count = 0
         last_failure = None
+        last_stock_failure = None
+        stock_group_answered = False
         outputs: dict[str, dict[str, list[dict[str, Any]]]] = {
             "stocks": {}, "benchmarks": {},
         }
@@ -453,6 +455,8 @@ def collect_research_evidence(
                         and is_isolatable_market_group_failure(exc.diagnostic)):
                     from .data_retry import sanitize_diagnostic
                     last_failure = exc
+                    if scope == 'stocks':
+                        last_stock_failure = exc
                     failed_market_groups.append({
                         'component': component, 'scope': scope, 'symbols': list(group),
                         'diagnostic': sanitize_diagnostic(exc.diagnostic),
@@ -469,17 +473,23 @@ def collect_research_evidence(
                         returned_symbol_count=returned_symbol_count)
                 raise
             outputs[scope].update(rows)
+            if scope == 'stocks':
+                stock_group_answered = True
             completed += 1
             returned_symbol_count += sum(bool(rows.get(symbol)) for symbol in group)
             observe(component, "running", source=profile.market_provider,
                     completed=completed, total=total,
                     message="市场数据分组请求已完成",
                     returned_symbol_count=returned_symbol_count)
-        if last_failure is not None and not any(outputs['stocks'].values()):
+        # Daily history requires usable rows. Premarket can legitimately answer
+        # with no prints; the live-data gate below checks eligible current prices.
+        stocks_available = (any(outputs['stocks'].values()) if component == 'history'
+                            else stock_group_answered)
+        if last_failure is not None and not stocks_available:
             observe(component, 'failed', source=profile.market_provider,
                     completed=completed, total=total, message='股票行情不可用',
                     returned_symbol_count=returned_symbol_count)
-            raise last_failure
+            raise (last_stock_failure or last_failure) if component == 'premarket' else last_failure
         if component == "history":
             observe(component, "partial_failure" if last_failure else "complete", source=profile.market_provider,
                     completed=completed, total=total,

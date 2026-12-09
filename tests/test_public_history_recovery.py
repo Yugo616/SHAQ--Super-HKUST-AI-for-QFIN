@@ -12,6 +12,68 @@ ET = ZoneInfo('America/New_York')
 
 
 class PublicHistoryRecoveryTests(unittest.TestCase):
+    def test_answered_empty_symbol_preserves_per_symbol_failure_isolation(self):
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, DataProviderError, YFinanceProvider
+        for kind in ('timeout', 'auth_error', 'protocol_error', 'resource_exhausted'):
+            for healthy in ([], [{'timestamp': '2026-09-23T08:00:00-04:00', 'close': 101}]):
+                with self.subTest(kind=kind, healthy=bool(healthy)):
+                    class Provider(PublicHistoryRecovery):
+                        def _one(self, symbol, **kwargs):
+                            if symbol == 'BBB':
+                                raise DataProviderError('private failure', diagnostic={'kind': kind})
+                            return healthy, 'collected' if healthy else 'no_data'
+                    provider = Provider(YFinanceProvider(DataProfile('test', 'none')), {})
+                    rows = provider._history_inline(['AAA', 'BBB'], start=date(2026, 9, 23),
+                                                    end=date(2026, 9, 24), interval='5m', prepost=True)
+                    self.assertEqual(rows, {'AAA': healthy, 'BBB': []})
+                    diagnostics = {row['symbol']: row for row in provider.diagnostics}
+                    self.assertEqual(diagnostics['AAA']['status'], 'collected' if healthy else 'no_data')
+                    self.assertEqual(diagnostics['BBB']['status'], 'provider_error')
+                    self.assertEqual(diagnostics['BBB']['diagnostic']['kind'], kind)
+
+    def test_all_empty_answers_and_all_failed_requests_are_distinct(self):
+        from unittest.mock import patch
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, DataProviderError, YFinanceProvider
+        provider = PublicHistoryRecovery(YFinanceProvider(DataProfile('test', 'none')), {})
+        args = dict(start=date(2026, 9, 23), end=date(2026, 9, 24), interval='5m', prepost=True)
+        with patch.object(provider, '_chart', return_value=[]) as fetch:
+            self.assertEqual(provider._history_inline(['AAA', 'BBB'], **args), {'AAA': [], 'BBB': []})
+            self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(all(row['status'] == 'no_data' for row in provider.diagnostics))
+        with patch.object(provider, '_chart', side_effect=DataProviderError('offline', diagnostic={'kind': 'timeout'})):
+            with self.assertRaises(DataProviderError) as caught:
+                provider._history_inline(['AAA', 'BBB'], **args)
+        self.assertEqual(caught.exception.diagnostic['kind'], 'timeout')
+
+    def test_intraday_request_uses_cutoff_new_york_day_in_every_timezone(self):
+        from datetime import timedelta, timezone
+        from unittest.mock import patch
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, YFinanceProvider
+        provider = PublicHistoryRecovery(YFinanceProvider(DataProfile('test', 'none')), {})
+        for day in ('2026-03-06', '2026-03-09', '2026-10-30', '2026-11-02', '2026-12-07'):
+            local = datetime.fromisoformat(day + 'T19:15').replace(tzinfo=ET)
+            for zone in (ET, timezone.utc, ZoneInfo('Asia/Hong_Kong')):
+                with self.subTest(day=day, zone=zone), patch.object(provider, 'history', return_value={'AAA': []}) as fetch:
+                    self.assertEqual(provider.recent_intraday(['AAA'], cutoff=local.astimezone(zone)), {'AAA': []})
+                    fetch.assert_called_once_with(['AAA'], start=local.date(),
+                        end=local.date() + timedelta(days=1), interval=provider.profile.intraday_interval, prepost=True)
+
+    def test_invalid_intraday_clock_or_interval_is_rejected_before_request(self):
+        from unittest.mock import patch
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+        from shaq_daily_oracle.data_providers import DataProfile, DataProviderError, YFinanceProvider
+        for cutoff, interval in ((datetime(2026, 9, 23, 8, 50), '5m'),
+                                  (datetime(2026, 9, 23, 8, 50, tzinfo=ET), '1h')):
+            with self.subTest(cutoff=cutoff, interval=interval):
+                provider = PublicHistoryRecovery(YFinanceProvider(DataProfile('test', 'none', intraday_interval=interval)), {})
+                with patch.object(provider, 'history', return_value={'AAA': []}) as fetch:
+                    with self.assertRaises(DataProviderError):
+                        provider.recent_intraday(['AAA'], cutoff=cutoff)
+                    fetch.assert_not_called()
+
     def test_worker_timeout_keeps_completed_daily_checkpoint_without_cache_wrapper(self):
         from unittest.mock import patch
         from shaq_daily_oracle.collection_checkpoint import HistoryCheckpoint
