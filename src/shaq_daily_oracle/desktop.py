@@ -928,7 +928,8 @@ def launch_desktop(*, smoke_output: Path | None = None) -> int:
             deadline = time.monotonic() + 6
             while time.monotonic() < deadline:
                 if window.evaluate_js("document.querySelector('#software-update-modal').open && "
-                                      "document.querySelector('#software-update-detail').textContent.includes('还没有适合')"):
+                                      "document.querySelector('#software-update-button').dataset.status === 'no_release' && "
+                                      "Boolean(document.querySelector('#software-update-detail h3'))"):
                     break
                 time.sleep(.1)
             else:
