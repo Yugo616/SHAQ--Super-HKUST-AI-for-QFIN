@@ -59,6 +59,17 @@ evaluates a locally supplied frozen absolute-return quantile model using only th
 Python standard library. Models are not downloaded or enabled automatically.
 The supplied artifact binds feature order, preprocessing, float32 rounding,
 continuous tree splits, fixed calibration and the training cutoff.
+For a standalone run without application dependencies, use
+`python -S src/shaq_daily_oracle/quant_risk_json.py --model MODEL.json --inputs INPUTS.jsonl`.
+The entire model is validated once before processing inputs. Each nonblank input
+line produces one result with a one-based physical `row_index` and `status`.
+Successful results retain the prediction fields; invalid rows have
+`status: "unavailable"` and a fixed `reason`: `invalid_encoding`, `invalid_json`,
+or `invalid_input`. Other rows continue. Only string `symbol`, `request_id`,
+`candidate_id` and `forecast_id` fields from the outer record are copied for
+identification; raw inputs and exception details are not echoed. Invalid models
+and file errors still fail the command. `--output` uses an immutable path: an
+identical rerun is accepted, but a different result cannot overwrite it.
 
 The caller must verify 60 consecutive completed exchange sessions and the exact
 prior-session features specified by the model. A 20-day risk snapshot is insufficient. This lower

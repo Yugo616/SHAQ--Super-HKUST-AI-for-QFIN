@@ -9,9 +9,15 @@ import struct
 
 
 def _finite(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError('Finite numeric input is required; missing values cannot be filled')
-    return float(value)
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError('Numeric input exceeds finite range') from exc
+    if not math.isfinite(result):
+        raise ValueError('Finite numeric input is required; missing values cannot be filled')
+    return result
 
 
 def _float32(value):
@@ -24,37 +30,84 @@ def _float32(value):
 
 def _leaf(node, features):
     while 'leaf_value' not in node:
+        node = node['left_child'] if features[node['split_feature']] <= float(node['threshold']) else node['right_child']
+    return float(node['leaf_value'])
+
+
+def _validate_tree(node, feature_count):
+    pending = [node]
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, dict):
+            raise ValueError('Every tree node must be an object')
+        if 'leaf_value' in node:
+            _finite(node['leaf_value'])
+            if any(key in node for key in ('left_child', 'right_child', 'split_feature')):
+                raise ValueError('A leaf cannot also contain a split')
+            continue
         if node.get('decision_type') != '<=' or node.get('missing_type') not in ('None', 'NaN'):
             raise ValueError('Only continuous, finite-input tree splits are supported')
         index = node.get('split_feature')
-        if not isinstance(index, int) or not 0 <= index < len(features):
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < feature_count:
             raise ValueError('Tree feature index is invalid')
-        node = node['left_child'] if features[index] <= _finite(node['threshold']) else node['right_child']
-    return _finite(node['leaf_value'])
+        _finite(node.get('threshold'))
+        pending.extend((node.get('left_child'), node.get('right_child')))
 
 
 def validate_model(model):
+    if not isinstance(model, dict):
+        raise ValueError('Frozen model must be an object')
     unsigned = {key:value for key,value in model.items() if key != 'model_sha256'}
     encoded = json.dumps(unsigned, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     if hashlib.sha256(encoded).hexdigest() != model.get('model_sha256'):
         raise ValueError('Frozen model hash does not match its content')
-    if model.get('schema_version') != 1 or model.get('transform', {}).get('output_dtype') != 'float32':
+    transform = model.get('transform')
+    if (type(model.get('schema_version')) is not int or model['schema_version'] != 1
+            or not isinstance(transform, dict) or transform.get('output_dtype') != 'float32'):
         raise ValueError('Unsupported inference model schema')
     names = model.get('feature_order', [])
-    if not names or len(set(names)) != len(names):
+    if (not isinstance(names, list) or not names or not all(isinstance(name, str) and name for name in names)
+            or len(set(names)) != len(names)):
         raise ValueError('Feature order must contain unique feature names')
-    transform = model['transform']
-    if any(len(transform[key]) != len(names) for key in ('low','high','center','scale')):
+    if any(not isinstance(transform.get(key), list) or len(transform[key]) != len(names)
+           for key in ('low','high','center','scale')):
         raise ValueError('Preprocessing dimensions do not match feature order')
-    if model.get('average_output', False) or model.get('num_tree_per_iteration', 1) != 1:
+    for values in zip(*(transform[key] for key in ('low','high','center','scale'))):
+        lower, upper, center, scale = map(_finite, values)
+        if lower > upper or scale <= 0:
+            raise ValueError('Invalid frozen feature transform')
+    if (model.get('average_output', False) is not False
+            or type(model.get('num_tree_per_iteration', 1)) is not int
+            or model.get('num_tree_per_iteration', 1) != 1):
         raise ValueError('Only a single-output summed tree model is supported')
-    if not model.get('tree_info') or _finite(model['tail_calibration']) <= 0:
+    trees = model.get('tree_info')
+    if not isinstance(trees, list) or not trees or _finite(model.get('tail_calibration')) <= 0:
         raise ValueError('Missing trees or invalid fixed calibration')
+    for tree in trees:
+        if not isinstance(tree, dict):
+            raise ValueError('Every tree must be an object')
+        _validate_tree(tree.get('tree_structure'), len(names))
+    contract = model.get('input_contract')
+    required = contract.get('minimum_completed_history_sessions') if isinstance(contract, dict) else None
+    if isinstance(required, bool) or not isinstance(required, int) or required <= 0:
+        raise ValueError('Minimum completed-session history must be a positive integer')
+    if not 0 < _finite(model.get('tail_probability')) < 1:
+        raise ValueError('Tail probability must be strictly between zero and one')
+    try:
+        date.fromisoformat(model.get('fit_last_date'))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Frozen fit cutoff must be a valid date') from exc
     return model
 
 
 def predict_risk(model, inputs):
     validate_model(model)
+    return _predict_validated(model, inputs)
+
+
+def _predict_validated(model, inputs):
+    if not isinstance(inputs, dict):
+        raise ValueError('Risk inputs must be an object')
     forecast = date.fromisoformat(inputs['forecast_date'])
     if forecast <= date.fromisoformat(model['fit_last_date']):
         raise ValueError('Forecast date must be later than the frozen fit cutoff')
@@ -69,14 +122,12 @@ def predict_risk(model, inputs):
     if latest >= forecast or latest != expected_previous:
         raise ValueError('Historical inputs do not end at the preceding completed exchange session')
     values = inputs.get('features', {})
-    if set(values) != set(model['feature_order']):
+    if not isinstance(values, dict) or set(values) != set(model['feature_order']):
         raise ValueError('Exact frozen feature names are required; no missing-value substitution is allowed')
     transform, features = model['transform'], []
     for index, name in enumerate(model['feature_order']):
         value = _finite(values[name])
         lower, upper, center, scale = [_finite(transform[key][index]) for key in ('low','high','center','scale')]
-        if lower > upper or scale <= 0:
-            raise ValueError('Invalid frozen feature transform')
         features.append(_float32((min(upper, max(lower, value)) - center) / scale))
     prediction = 0.0
     # Preserve LightGBM's tree order and sequential double-precision additions.
@@ -89,9 +140,31 @@ def predict_risk(model, inputs):
         raise ValueError('Risk scale and predicted quantile must be positive')
     return dict(forecast_date=inputs['forecast_date'], model_sha256=model['model_sha256'],
                 fit_last_date=model['fit_last_date'], tail_probability=model['tail_probability'],
-                tail_quantile_standardized=calibrated, absolute_return_quantile=calibrated*sigma,
+                tail_quantile_standardized=calibrated, absolute_return_quantile=_finite(calibrated*sigma),
                 history_validation='caller_attested_precomputed_features',
                 interpretation='Quantile of absolute same-session open-to-close return; not directional alpha or guaranteed coverage.')
+
+
+def _predict_line(model, line, row_index):
+    result = dict(status='unavailable', row_index=row_index)
+    try:
+        text = line.decode('utf-8')
+    except UnicodeDecodeError:
+        return dict(result, reason='invalid_encoding')
+    try:
+        record = json.loads(text)
+    except (ValueError, RecursionError):
+        return dict(result, reason='invalid_json')
+    if isinstance(record, dict):
+        for key in ('symbol', 'request_id', 'candidate_id', 'forecast_id'):
+            if isinstance(record.get(key), str):
+                result[key] = record[key]
+    try:
+        inputs = record.get('inputs', record) if isinstance(record, dict) else record
+        prediction = _predict_validated(model, inputs)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return dict(result, reason='invalid_input')
+    return dict(result, **prediction, status='available')
 
 
 def main():
@@ -102,11 +175,11 @@ def main():
     args = parser.parse_args()
     model = validate_model(json.loads(args.model.read_text(encoding='utf-8')))
     lines = []
-    with args.inputs.open(encoding='utf-8') as handle:
-        for line in handle:
+    with args.inputs.open('rb') as handle:
+        for row_index, line in enumerate(handle, 1):
             if line.strip():
-                record = json.loads(line)
-                lines.append(json.dumps(predict_risk(model, record.get('inputs', record)), ensure_ascii=False))
+                # ASCII JSON escapes preserve Unicode identities on non-UTF-8 terminals.
+                lines.append(json.dumps(_predict_line(model, line, row_index), ensure_ascii=True))
     output = '\n'.join(lines) + ('\n' if lines else '')
     if args.output:
         try:
