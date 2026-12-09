@@ -21,7 +21,7 @@ const ctx={state:{replay:null},q:s=>s==='#batch-detail'?target:s==='#replay-clos
 vm.createContext(ctx);vm.runInContext(fn,ctx);
 (async()=>{
  const loading=ctx.loadBatch('batch','version','BBB');
- assert.ok(modal.open);assert.ok(target.innerHTML.includes('加载'));
+ assert.ok(modal.open);assert.ok(target.innerHTML.includes('读取'));
  assert.match(target.innerHTML,/<progress/,'real pending read has visible activity, not a blank panel');
  requests.shift().resolve({id:'batch'});await loading;
  assert.equal(target.innerHTML,'batch:version:BBB');
@@ -107,7 +107,7 @@ const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('ass
 const desktop='src/shaq_daily_oracle/desktop';
 const html=fs.readFileSync(path.join(desktop,'index.html'),'utf8');
 const scripts=[...html.matchAll(/<script src="([^"]+)"/g)].map(row=>row[1]);
-assert.deepEqual(scripts,['connections.js','comparison.js','dom.js','app.js','today_progress.js','workbench.js','accounts.js','review.js','software_updates.js','update_exit.js','method_transfer.js']);
+assert.deepEqual(scripts,['locales.js','i18n.js','connections.js','comparison.js','dom.js','app.js','today_progress.js','workbench.js','accounts.js','review.js','software_updates.js','update_exit.js','method_transfer.js']);
 const cls={add(){},remove(){},toggle(){}};
 const element=()=>new Proxy({classList:cls,dataset:{},parentElement:{prepend(){}},children:[],
  append(){},prepend(){},before(){},insertBefore(){},insertAdjacentHTML(){},insertAdjacentElement(){},

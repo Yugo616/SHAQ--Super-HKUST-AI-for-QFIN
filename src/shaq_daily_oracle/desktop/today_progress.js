@@ -16,7 +16,7 @@ const SHAQProgress = (() => {
     for(const call of calls.values())result[call.status]++;
     return result;
   }
-  const callText=value=>`实际调用 ${value.total} · 已完成 ${value.complete} · 进行中 ${value.running} · 失败 ${value.failed} · 复用 ${value.reused}${value.attempts>value.total?` · 调用尝试 ${value.attempts}`:''}`;
+  const callText=value=>`调用 ${value.total} · 已完成 ${value.complete} · 进行中 ${value.running} · 失败 ${value.failed} · 复用 ${value.reused}${value.attempts>value.total?` · 调用尝试 ${value.attempts}`:''}`;
   function taskProgress(events,variant){
     const rows=(events||[]).filter(row=>row.variant_key===variant);
     const plan=rows.filter(row=>row.stage==='tasks_planned').at(-1);
@@ -47,7 +47,7 @@ const SHAQProgress = (() => {
     const html=symbols.map(symbol=>`<section class="progress-symbol" data-view-key="${esc(symbol)}"><h4>${esc(symbol)}</h4><div class="domain-status-list">${tasks.filter(task=>task.symbol===symbol).map(task=>{
       const row=reports.get(`${symbol}:${task.domain}`),report=row?.report;
       const id=`${symbol}:${task.domain}`;
-      if(report)return `<details data-view-key="${esc(id)}" data-research-section="${esc(id)}"><summary>${esc(domainName(task.domain))} · ${row.status==='no_data'?'无合格资料':'已完成'}</summary><p><b>主要结论：</b>${esc(report.thesis||'—')}</p><p><b>反方：</b>${esc(report.antithesis||'—')}</p><p><b>未知：</b>${esc((report.unknowns||[]).join('；')||'未列明')}</p><p><b>失效条件：</b>${esc((report.invalidation||[]).join('；')||'未列明')}</p></details>`;
+      if(report)return `<details data-view-key="${esc(id)}" data-research-section="${esc(id)}"><summary>${esc(domainName(task.domain))} · ${row.status==='no_data'?'无合格资料':'已完成'}</summary><p><b>主要结论：</b><span translate="no">${esc(report.thesis||'—')}</span></p><p><b>反方：</b><span translate="no">${esc(report.antithesis||'—')}</span></p><p><b>未知：</b><span translate="${report.unknowns?.length?'no':'yes'}">${esc((report.unknowns||[]).join('；')||'未列明')}</span></p><p><b>失效条件：</b><span translate="${report.invalidation?.length?'no':'yes'}">${esc((report.invalidation||[]).join('；')||'未列明')}</span></p></details>`;
       const latest=progress.rows.filter(event=>event.domain===task.domain&&(event.symbol===symbol||(event.symbols||[]).includes(symbol))).at(-1);
       const clock=!ended&&['model_started','model_retry_started'].includes(latest?.stage)?` data-call-start="${esc(latest.occurred_at_et)}"`:'';
       return `<p>${esc(domainName(task.domain))} · <span${clock}>${esc(ended?unfinished:attemptStatus(latest,now))}</span></p>`;
@@ -90,7 +90,7 @@ const SHAQProgress = (() => {
       .map(([key]) => {const [author, ...rest] = key.split('/'); return {author,version_id:rest.join('/')};});
   }
   function scheduleText(value) {
-    return value.enabled ? `自动运行已开启 · 美东 ${String(value.start_et || '').slice(0,5)}` : '自动运行未开启 · 当前不会每天自动跑';
+    return value.enabled ? `自动运行已开启 · 美东 ${String(value.start_et || '').slice(0,5)}` : '自动运行未开启';
   }
   function dataRetry(job){
     if(!active(job))return null;
@@ -165,7 +165,7 @@ const SHAQProgress = (() => {
     const known=Number.isInteger(value.total_tasks),done=job.status==='complete';
     const amount=known?`${value.completed_tasks} / ${value.total_tasks} 项`:(done?'已完成':'等待任务清单');
     const bar=done?'<progress max="1" value="1" aria-label="整体进度"></progress>':known?`<progress max="${Math.max(1,value.total_tasks)}" value="${value.completed_tasks}" aria-label="整体进度"></progress>`:'';
-    return `<section class="overall-progress"><b>${done?'今日研究已完成':'当前研究进度'}</b><label>整体进度 · ${esc(amount)}${bar}</label><small data-progress-clock>${esc(progressClock(job,now))}</small></section>`;
+    return `<section class="overall-progress"><b>${done?'今日分析已完成':'当前研究进度'}</b><label>整体进度 · ${esc(amount)}${bar}</label><small data-progress-clock>${esc(progressClock(job,now))}</small></section>`;
   }
   function updateClocks(jobs,now){
     for(const article of document.querySelectorAll('[data-progress-job]')){
@@ -179,7 +179,7 @@ const SHAQProgress = (() => {
   }
   function progressHtml(jobs, versions, now) {
     const rows = currentJobs(jobs, now);
-    if (!rows.length) return '<p class="progress-empty">今天还没有启动分析。历史记录请到「查看结果」。</p>';
+    if (!rows.length) return '<p class="progress-empty">今日尚未运行</p>';
     const names = key => {
       const [author, id] = key.split('/');
       const item = versions.find(v => v.author === author && (v.version_id === id || (v.aliases || []).includes(id)));
@@ -211,7 +211,7 @@ const SHAQProgress = (() => {
   }
   function researchHtml(events, legacyReports, selection={}) {
     const rows=Array.isArray(events)?events:[], reports=Array.isArray(legacyReports)?legacyReports:[];
-    if(!rows.length){return reports.length?`<section class="research-view"><p>旧记录没有执行时间线；以下为当时保存且已校验的报告。</p>${reports.map(r=>`<details><summary>${esc(r.domain||'研究报告')}</summary><p>${esc(r.thesis||'')}</p></details>`).join('')}</section>`:'<p>尚无研究执行明细。</p>'}
+    if(!rows.length){return reports.length?`<section class="research-view"><p>此记录未保存执行时间线。已保存报告如下。</p>${reports.map(r=>`<details><summary>${esc(r.domain||'研究报告')}</summary><p><span translate="no">${esc(r.thesis||'')}</span></p></details>`).join('')}</section>`:'<p>尚无研究执行明细。</p>'}
     const variants=[...new Set(rows.map(r=>r.variant_key).filter(Boolean))], chosen=variants.includes(selection.variant)?selection.variant:variants[0];
     const scoped=rows.filter(r=>!r.variant_key||r.variant_key===chosen), symbols=[...new Set(scoped.flatMap(r=>r.symbols||[]).concat(scoped.map(r=>r.symbol)).filter(Boolean))];
     const symbol=symbols.includes(selection.symbol)?selection.symbol:symbols[0], relevant=scoped.filter(r=>!symbol||r.symbol===symbol||(r.symbols||[]).includes(symbol));
@@ -219,13 +219,13 @@ const SHAQProgress = (() => {
     const times=relevant.map(r=>Date.parse(r.occurred_at_et)).filter(Number.isFinite), end=inflight&&times.length?Math.max(Date.now(),...times):Math.max(0,...times), elapsed=times.length?(end-Math.min(...times))/1000:Math.max(0,...relevant.map(r=>Number(r.elapsed_seconds||0)));
     const validated=relevant.filter(r=>r.stage==='report_validated'&&r.report);
     const option=(value,selected,attr,label=value)=>`<option value="${esc(value)}" ${attr}="${esc(value)}"${value===selected?' selected':''}>${esc(label)}</option>`;
-    const sections=validated.map(r=>{const report=r.report||{}, id=`domain-${r.domain||'other'}`, originalId=`original-${r.symbol||symbol||'all'}-${r.domain||'other'}`, open=(selection.open||[]).includes(id)?' open':'', originalOpen=(selection.open||[]).includes(originalId)?' open':'';return `<details data-research-section="${esc(id)}"${open}><summary>${esc(r.domain||'研究')} · ${esc(r.status||'validated')}</summary><h4>主要结论</h4><p>${esc(report.thesis||'')}</p><p><b>支持：</b>${esc(report.support||report.thesis||'—')}</p><p><b>反方：</b>${esc(report.antithesis||'—')}</p><p><b>未知：</b>${esc((report.unknowns||[]).join('；')||'无')}</p><p><b>失效条件：</b>${esc((report.invalidation||[]).join('；')||'未列明')}</p>${(report.evidence||[]).map(e=>`<p><b>关键证据：</b>${esc(JSON.stringify(e.observed??'值未记录'))}<br><small>${esc(e.provider||'未知来源')} · ${esc(e.captured_at||'时间未记录')} · ${esc(e.unit||'单位未记录')} · ${esc(e.source_uri||'')}</small></p>`).join('')}<details data-research-section="${esc(originalId)}"${originalOpen}><summary>原报告与来源细节</summary><pre>${esc(JSON.stringify(report.original||report,null,2))}</pre></details></details>`}).join('');
+    const sections=validated.map(r=>{const report=r.report||{}, id=`domain-${r.domain||'other'}`, originalId=`original-${r.symbol||symbol||'all'}-${r.domain||'other'}`, open=(selection.open||[]).includes(id)?' open':'', originalOpen=(selection.open||[]).includes(originalId)?' open':'';return `<details data-research-section="${esc(id)}"${open}><summary>${esc(r.domain||'研究')} · ${esc(r.status||'validated')}</summary><h4>主要结论</h4><p><span translate="no">${esc(report.thesis||'')}</span></p><p><b>支持：</b><span translate="no">${esc(report.support||report.thesis||'—')}</span></p><p><b>反方：</b><span translate="no">${esc(report.antithesis||'—')}</span></p><p><b>未知：</b><span translate="${report.unknowns?.length?'no':'yes'}">${esc((report.unknowns||[]).join('；')||'无')}</span></p><p><b>失效条件：</b><span translate="${report.invalidation?.length?'no':'yes'}">${esc((report.invalidation||[]).join('；')||'未列明')}</span></p>${(report.evidence||[]).map(e=>`<p><b>关键证据：</b><span translate="${e.observed!=null?'no':'yes'}">${esc(JSON.stringify(e.observed??'值未记录'))}</span><br><small>${esc(e.provider||'未知来源')} · ${esc(e.captured_at||'时间未记录')} · ${esc(e.unit||'单位未记录')} · <span translate="no">${esc(e.source_uri||'')}</span></small></p>`).join('')}<details data-research-section="${esc(originalId)}"${originalOpen}><summary>原报告与来源细节</summary><pre>${esc(JSON.stringify(report.original||report,null,2))}</pre></details></details>`}).join('');
     const labels={call_requested:'请求分析',model_started:'模型开始',model_returned:'模型返回',cache_hit:'复用缓存',report_validated:'报告已校验',validation_failure:'校验失败',adversary:'反方审查',decision_complete:'决策完成',failure:'失败',variant_reused:'复用完整版本',preparation:'准备',screening:'筛选'};
     const statusName=value=>({requested:'等待回应',running:'进行中',complete:'已完成',validated:'已校验',cache_hit:'复用缓存',reused:'复用结果',no_data:'没有合格资料',failed:'失败'}[value]||value||'');
     const timeline=relevant.map(r=>`<li>${esc(labels[r.stage]||r.stage)} · ${esc(domainName(r.domain))} ${esc((r.symbols||[r.symbol]).filter(Boolean).join('、'))} · ${esc(statusName(r.status))} · ${esc(r.occurred_at_et||'')}${r.elapsed_seconds!=null?` · ${Number(r.elapsed_seconds).toFixed(1)}秒`:''}</li>`).join('');
     const timelineOpen=(selection.open||[]).includes('timeline')?' open':'';
     const versionLabel=key=>{const [author,...rest]=key.split('/'),id=rest.join('/');const item=(selection.versions||[]).find(v=>(v.author||'team')===author&&(v.version_id===id||(v.aliases||[]).includes(id)));return item?.method_name||item?.label||key};
-    return `<section class="research-view"><label>版本 <select data-view-key="variant" data-research-variant>${variants.map(v=>option(v,chosen,'data-research-variant-option',versionLabel(v))).join('')}</select></label><label>候选 <select data-view-key="symbol" data-research-symbol>${symbols.map(s=>option(s,symbol,'data-research-symbol')).join('')}</select></label><p>${callText(counts)} · 实际耗时 ${elapsed.toFixed(1)} 秒</p><details data-research-section="timeline"${timelineOpen}><summary>执行时间线</summary><ol>${timeline}</ol></details>${sections||'<p>尚无已校验报告；原始无效输出不会显示为结论。</p>'}</section>`;
+    return `<section class="research-view"><label>版本 <select data-view-key="variant" data-research-variant>${variants.map(v=>option(v,chosen,'data-research-variant-option',versionLabel(v))).join('')}</select></label><label>候选 <select data-view-key="symbol" data-research-symbol>${symbols.map(s=>option(s,symbol,'data-research-symbol')).join('')}</select></label><p>${callText(counts)} · 耗时 ${elapsed.toFixed(1)} 秒</p><details data-research-section="timeline"${timelineOpen}><summary>执行时间线</summary><ol>${timeline}</ol></details>${sections||'<p>暂无通过校验的报告。</p>'}</section>`;
   }
   return {etDay,currentJobs,retryVersions,scheduleText,progressHtml,researchHtml,callSummary,taskProgress,domainName,applyTodayAvailability,failureText,updateClocks,primaryAction};
 })();

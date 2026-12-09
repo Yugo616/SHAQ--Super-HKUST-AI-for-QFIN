@@ -35,6 +35,10 @@ def bind_layout_fixture(bridge, fixture_state, fixture_detail):
     bridge.get_research_schedule = MethodType(lambda self: {'ok':True,'value': {
         'enabled':False,'start_et':'08:35:00','selections':[],
         'model_profile_id':'codex-picker','model':'fixture-model'}}, bridge)
+    def save_language(self, language):
+        fixture_state['settings']['ui_language'] = language
+        return {'ok': True, 'value': {'ui_language': language}}
+    bridge.save_interface_language = MethodType(save_language, bridge)
     def record_selection(self, selections, model_profile_id='', model=''):
         fixture_state['fixture_model_selection'] = {'profile_id':model_profile_id,'model':model}
         return {'ok':True,'value':{'status':'complete','message':'Fixture selection captured'}}
@@ -182,6 +186,37 @@ def main():
                     wait("Boolean(document.querySelector('.transfer-check'))")
                     measure(f'{width} method download', '#method-transfer-modal')
                     window.evaluate_js("document.querySelector('#method-transfer-close').click()")
+                # Language changes are text-only: preserve current selections,
+                # report content and control identities while testing both scripts.
+                window.evaluate_js("document.querySelector('.nav[data-page=run]').click(); "
+                    "window.fixtureBeforeLanguage=JSON.stringify(selectedVersions()); "
+                    "window.fixtureRunButton=document.querySelector('#start-batch'); "
+                    "document.querySelector('#connections-button').click()")
+                for language in ('zh-TW', 'en', 'zh-CN'):
+                    window.evaluate_js("""((language)=>{
+                        const select=document.querySelector('#interface-language');
+                        select.focus();select.value=language;select.dispatchEvent(new Event('change'));
+                    })("""+json.dumps(language)+')')
+                    wait('document.documentElement.lang==='+json.dumps(language))
+                    wait("!document.querySelector('#interface-language').disabled")
+                    if not window.evaluate_js("document.activeElement===document.querySelector('#interface-language')"):
+                        raise AssertionError('Saving language lost keyboard focus')
+                    measure(f'{language} settings', '#setup .setup-card')
+                    if not window.evaluate_js("JSON.stringify(selectedVersions())===window.fixtureBeforeLanguage && "
+                        "document.querySelector('#start-batch')===window.fixtureRunButton"):
+                        raise AssertionError('Language change replaced controls or altered selected methods')
+                    window.evaluate_js("document.querySelector('#close-setup').click(); "
+                        "document.querySelector('#show-data').click()")
+                    wait("document.querySelector('#utility')?.open")
+                    measure(f'{language} data overview', '#utility')
+                    if not window.evaluate_js("document.querySelector('#utility').contains(document.activeElement)"):
+                        raise AssertionError('Data dialog did not receive keyboard focus')
+                    window.evaluate_js("document.querySelector('#close-utility').click()")
+                    wait("document.querySelector('#data').parentElement.tagName==='MAIN'")
+                    window.evaluate_js("document.querySelector('#connections-button').click()")
+                window.evaluate_js("document.querySelector('#close-setup').click()")
+                report['interface_languages_preserve_controls'] = True
+                report['data_dialog_focus_and_restoration'] = True
                 window.evaluate_js("document.querySelector('.nav[data-page=run]').click()")
                 wait("Boolean(document.querySelector('[data-progress-retry]'))")
                 window.evaluate_js("""

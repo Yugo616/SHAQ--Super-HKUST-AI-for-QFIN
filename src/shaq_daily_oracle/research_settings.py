@@ -19,6 +19,8 @@ GITHUB_REFRESH_TOKEN_NAME = "github-user-refresh-token"
 MODEL_SECRET_PREFIX = "model-profile:"
 OPENBB_SECRET_NAME = "openbb-rest-api-key"
 ALPACA_SECRET_NAME = "alpaca-market-data"
+DEFAULT_UI_LANGUAGE = "zh-CN"
+SUPPORTED_UI_LANGUAGES = (DEFAULT_UI_LANGUAGE, "zh-TW", "en")
 
 
 def _data_profile_hash(value: dict[str, Any]) -> str:
@@ -60,6 +62,7 @@ def default_research_settings(package_root: Path) -> dict[str, Any]:
         "schema_version": 1,
         "setup_complete": False,
         "application_mode": "research",
+        "ui_language": DEFAULT_UI_LANGUAGE,
         "github": _repository_defaults(package_root),
         "github_login": "",
         "github_upload_allowed": False,
@@ -132,9 +135,11 @@ class ResearchSettingsStore:
         defaults = default_research_settings(self.paths.package_root)
         path = self.paths.research_settings_file
         if not path.is_file():
+            defaults["ui_language"] = self._load_interface_language()
             return defaults
         saved = json.loads(path.read_text(encoding="utf-8"))
         merged = {**defaults, **saved}
+        merged["ui_language"] = self._load_interface_language(merged["ui_language"])
         merged["github"] = {**defaults["github"], **saved.get("github", {})}
         merged["data_profile"] = {
             **defaults["data_profile"], **saved.get("data_profile", {})
@@ -173,6 +178,28 @@ class ResearchSettingsStore:
         else:
             merged["setup_complete"] = self._is_setup_complete(merged)
         return merged
+
+    @property
+    def interface_preferences_path(self) -> Path:
+        return self.paths.config_root / "interface-preferences.json"
+
+    def _load_interface_language(self, fallback: Any = DEFAULT_UI_LANGUAGE) -> str:
+        try:
+            preferences = json.loads(self.interface_preferences_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            language = fallback
+        except (OSError, ValueError):
+            return DEFAULT_UI_LANGUAGE
+        else:
+            language = preferences.get("ui_language") if isinstance(preferences, dict) else None
+        return language if language in SUPPORTED_UI_LANGUAGES else DEFAULT_UI_LANGUAGE
+
+    def save_interface_language(self, language: str) -> dict[str, str]:
+        if not isinstance(language, str) or language not in SUPPORTED_UI_LANGUAGES:
+            raise SettingsError("不支持的界面语言")
+        # Keep display writes independent of concurrent research settings saves.
+        _atomic_json(self.interface_preferences_path, {"ui_language": language})
+        return {"ui_language": language}
 
     def _set_secret(self, name: str, value: str) -> None:
         secret = value.strip()

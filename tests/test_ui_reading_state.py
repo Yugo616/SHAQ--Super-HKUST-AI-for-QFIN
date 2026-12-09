@@ -7,6 +7,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReadingStateTests(unittest.TestCase):
+    def test_saved_interface_language_is_not_restored_as_an_unsaved_form_value(self):
+        self.run_js(r'''
+const selector={tagName:'SELECT',id:'interface-language',value:'zh-CN',options:[{value:'zh-CN'},{value:'en'}]};
+const root={querySelectorAll:()=>[selector]};
+const ctx={state:{page:'run',data:{settings:{}},replay:null},q:s=>s==='#setup'?root:null,
+ window:{scrollY:0,scrollTo(){},SHAQI18n:{initialize(locale){selector.value=locale;}}},
+ api:async()=>({settings:{ui_language:'en'}}),render(){},notice(){}};
+vm.createContext(ctx);vm.runInContext(fn,ctx);
+(async()=>{await ctx.load(false);assert.equal(selector.value,'en','native saved language must remain selected')})()
+ .catch(e=>{console.error(e);process.exitCode=1});
+''')
+
+    def test_translated_disclosure_uses_canonical_identity_during_refresh(self):
+        self.run_js(r'''
+let summary={textContent:'Simulated orders',source:'模拟订单'},nodes;
+const root={querySelectorAll:()=>nodes};
+const detail=()=>({tagName:'DETAILS',parentElement:root,querySelector:()=>summary,open:true});
+nodes=[detail()];
+const ctx={state:{page:'history',data:{dashboard:{v:1}},replay:null},q:s=>s==='#history'?root:null,
+ window:{scrollY:0,scrollTo(){},SHAQI18n:{initialize(){},sourceText:el=>el.source}},
+ api:async()=>({dashboard:{v:2}}),render(){summary={textContent:'模拟订单',source:'模拟订单'};nodes=[{...detail(),open:false}]},notice(){}};
+vm.createContext(ctx);vm.runInContext(fn,ctx);
+(async()=>{await ctx.load(false);assert.equal(nodes[0].open,true,'language must not change disclosure identity')})()
+ .catch(e=>{console.error(e);process.exitCode=1});
+''')
+
     def test_overview_timestamp_alone_does_not_remove_hover_card(self):
         self.run_js(r'''
 let renders=0;

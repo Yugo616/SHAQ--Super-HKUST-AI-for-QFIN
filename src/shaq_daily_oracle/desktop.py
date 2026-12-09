@@ -169,6 +169,9 @@ class DesktopBridge:
         from .research_schedule import save_schedule
         return self._result(save_schedule, self.paths, self.lab, value)
 
+    def save_interface_language(self, language: str) -> dict[str, Any]:
+        return self._result(self.lab.settings.save_interface_language, language)
+
     def delete_history_result(self, batch_id: str, variant_key: str, result_sha256: str):
         return self._result(self.lab.dashboard.delete_history_result, batch_id, variant_key, result_sha256)
 

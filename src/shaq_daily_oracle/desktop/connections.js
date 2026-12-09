@@ -218,14 +218,14 @@ function refreshLocalModelCatalog({quiet=false}={}) {
       if(quiet&&status.catalogPreviousMessage!==undefined){
         status.textContent=status.catalogPreviousMessage;delete status.catalogPreviousMessage;
       }
-      if(!quiet)showConnectionState({status:'choosing',message:'请选择明确型号，再点击测试并保存。读取列表不会消耗分析用量。'});
+      if(!quiet)showConnectionState({status:'choosing',message:'选择型号后，点击「测试所选模型并保存」。'});
     } catch(error) {
       if(request!==localModelCatalogRequest)return;
       if(!quiet)showConnectionState({status:'failed',diagnostic:error?.diagnostic,
         message:SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message)});
       else if(!modelConnectionController?.busy){
         const status=q('#model-status');
-        if(status.catalogPreviousMessage===undefined)status.catalogPreviousMessage=status.textContent;
+        if(status.catalogPreviousMessage===undefined)status.catalogPreviousMessage=window.SHAQI18n?.sourceText(status)||status.textContent;
         status.textContent='模型列表暂未更新，保留上次选项：'+SHAQConnections.diagnosticMessage(error?.diagnostic,error?.message);
       }
     }
@@ -239,7 +239,7 @@ async function saveLocalModel() {
   lastLocalAction='save';
   const form=q('#local-model-form'),protocol=form.dataset.protocol,model=form.elements.model.value.trim();
   if(!['codex-cli','claude-code'].includes(protocol)||!model||['default','subscription-default'].includes(model.toLowerCase())) {
-    showConnectionState({status:'choosing',message:'请先选择明确的分析模型，不会自动使用默认型号。'});return;
+    showConnectionState({status:'choosing',message:'请先选择或填写模型名称。'});return;
   }
   lastConnectionProtocol=protocol;
   const saved=(state.data?.settings?.model_profiles||[]).find(p=>p.profile_id===form.dataset.profileId);

@@ -19,7 +19,7 @@ function bindAnalysisModel(profileId,modelId,statusId,refreshId,choice,onChange=
   connection.innerHTML=(profiles.length?'':'<option value="" disabled>选择连接</option>')+
     profiles.map(p=>`<option value="${esc(p.profile_id)}">${esc(SHAQConnections.connectionLabel(p,profiles))}</option>`).join('')+
     (available.length?'<optgroup label="添加连接">'+available.map(button=>
-      `<option value="" data-connection-action="${esc(button.id)}">${esc(button.querySelector('b').textContent)}…</option>`).join('')+'</optgroup>':'');
+      `<option value="" data-connection-action="${esc(button.id)}">${esc(window.SHAQI18n?.sourceText(button.querySelector('b'))||button.querySelector('b').textContent)}…</option>`).join('')+'</optgroup>':'');
   connection.value=choice.profile_id;
   const generation=model.pickerGeneration=(model.pickerGeneration||0)+1;
   const current=()=>model.isConnected&&model.pickerGeneration===generation;
@@ -80,7 +80,7 @@ function bindModelCatalogSync(){
   document.addEventListener('visibilitychange',refreshAnalysisModelCatalogs);
 }
 const formalState=s=>({waiting:'等待开始',workflow_running:'正式流程运行中',workflow_complete:'正式流程完成',workflow_failed:'正式流程失败',connected_to_existing_worker:'已连接原后台',missed_daily_cutoff:'已错过盘前截止',session_already_recorded:'今日已完成',configuration_error:'配置错误',setup_required:'需要完成连接'}[s]||s||'等待后台回应');
-async function showFormalRun(id){try{const run=await api('get_run',id);const target=q('#formal-detail');target.innerHTML=`<h3>${esc(run.trade_date)} · 正式模拟盘</h3><p>${run.predictions.map(p=>`${esc(p.symbol)} ${dir(p.direction)}`).join('、')||'没有发布预测'} · 模拟订单 ${run.orders.length} 笔</p><label>股票 <select id="formal-symbol">${Object.keys(run.reports_by_symbol).map(s=>`<option>${esc(s)}</option>`).join('')}</select></label><div id="formal-analysis"></div>`;const draw=()=>{const symbol=q('#formal-symbol').value;q('#formal-analysis').innerHTML=(run.reports_by_symbol[symbol]||[]).map(r=>`<h4>${esc(moduleName(r.domain))} · ${dir(r.verdict)}</h4><p>${esc(r.thesis||'')}</p><p>反方：${esc(r.antithesis||'')}</p>`).join('')};q('#formal-symbol').onchange=draw;draw()}catch(e){notice(e.message,true)}}
+async function showFormalRun(id){try{const run=await api('get_run',id);const target=q('#formal-detail');target.innerHTML=`<h3>${esc(run.trade_date)} · 正式模拟盘</h3><p>${run.predictions.map(p=>`${esc(p.symbol)} ${dir(p.direction)}`).join('、')||'没有发布预测'} · 模拟订单 ${run.orders.length} 笔</p><label>股票 <select id="formal-symbol">${Object.keys(run.reports_by_symbol).map(s=>`<option>${esc(s)}</option>`).join('')}</select></label><div id="formal-analysis"></div>`;const draw=()=>{const symbol=q('#formal-symbol').value;q('#formal-analysis').innerHTML=(run.reports_by_symbol[symbol]||[]).map(r=>`<h4>${esc(moduleName(r.domain))} · ${dir(r.verdict)}</h4><p><span translate="${r.thesis?'no':'yes'}">${esc(r.thesis||'')}</span></p><p>反方：<span translate="${r.antithesis?'no':'yes'}">${esc(r.antithesis||'')}</span></p>`).join('')};q('#formal-symbol').onchange=draw;draw()}catch(e){notice(e.message,true)}}
 const moduleName=id=>({decision:'最终决策',screening:'候选筛选',market:'市场环境',relationships:'行业与关系传导',event:'公司催化事件',capital:'买卖压力与流动性',derivatives:'期权定价与仓位线索',price_volume:'价格走势与参与度',adversary:'反方审查'}[id]||(state.data?.skill_explanations?.[id]||id).split(' · ')[0]);
 const versionName=v=>v.method_name||v.label||v.version_id;
 const changed=v=>{if(v.status_badge==='正式基准')return '基准配置';const baseline=(state.data.versions||[]).find(x=>x.status_badge==='正式基准')?.skill_hashes||{};const paths=Object.entries(v.skill_hashes||{}).filter(([p,h])=>baseline[p]!==h).map(([p])=>p.split('/')[0]==='decision'?'decision':p.split('/')[1]);return [...new Set(paths.map(moduleName))].join('、')||'与当前基准一致'};
@@ -89,7 +89,22 @@ const historyMethod=row=>{const x=historyIdentity(row);return `${x.method_name} 
 const jobName=s=>({queued:'等待开始',running:'运行中',complete:'已完成',partial_failure:'部分失败',failed:'失败'}[s]||s);
 const oldRenderEditor=renderEditor,oldRenderHistory=renderHistory,oldRenderBatch=renderBatch,oldLoadSkill=loadSkill;
 function restoreUtilities(){for(const section of [...qa('#utility-content > .page')]){section.classList.remove('active');q('main').append(section)}q('#utility-content')?.replaceChildren()}
-function openUtility(page,title){let layer=q('#utility');if(!layer){layer=document.createElement('div');layer.id='utility';layer.className='modal';layer.innerHTML='<div class="setup-card"><div class="section-head"><h2 id="utility-title"></h2><button class="secondary" id="close-utility">关闭</button></div><div id="utility-content"></div></div>';document.body.append(layer);q('#close-utility').onclick=()=>{restoreUtilities();layer.classList.add('hidden')}}restoreUtilities();q('#utility-title').textContent=title;q('#utility-content').append(q('#'+page));q('#'+page).classList.add('active');layer.classList.remove('hidden');({upload:renderUpload,updates:renderUpdates,data:renderData,settings:renderSettings}[page])();if(page==='settings')renderDataConnections()}
+function openUtility(page,title){
+  let layer=q('#utility');
+  if(!layer){
+    layer=document.createElement('dialog');layer.id='utility';
+    layer.setAttribute('aria-labelledby','utility-title');
+    layer.innerHTML='<div class="setup-card"><div class="section-head utility-header"><h2 id="utility-title"></h2><button class="secondary" id="close-utility" autofocus>关闭</button></div><div id="utility-content"></div></div>';
+    document.body.append(layer);
+    layer.addEventListener('close',restoreUtilities);
+    q('#close-utility').onclick=()=>layer.close();
+  }
+  restoreUtilities();layer.dataset.page=page;q('#utility-title').textContent=title;
+  q('#utility-content').append(q('#'+page));q('#'+page).classList.add('active');
+  ({upload:renderUpload,updates:renderUpdates,data:renderData,settings:renderSettings}[page])();
+  if(page==='settings')renderDataConnections();
+  if(!layer.open)layer.showModal();
+}
 function teamSync(){openUtility('upload','团队同步');const bar=document.createElement('div');bar.className='editor-tabs';bar.innerHTML='<button class="secondary" id="sync-upload">上传版本</button><button class="secondary" id="sync-download">下载团队版本</button>';q('#utility-content').prepend(bar);q('#sync-upload').onclick=()=>teamSync();q('#sync-download').onclick=()=>{q('#upload').classList.remove('active');document.querySelector('main').append(q('#upload'));q('#utility-content').append(q('#updates'));q('#updates').classList.add('active');renderUpdates()}}
 async function resumeOriginalBatch(batchId){
   notice('正在恢复原批次，请稍候…');
@@ -121,7 +136,7 @@ renderRun=function(){
   q('#select-all').onclick=()=>{const boxes=qa('.version-check'),on=boxes.some(b=>!b.checked);boxes.forEach(b=>b.checked=on);rememberSelections();estimate();updatePrimaryAction()};
   qa('.version-check').forEach(b=>b.onchange=()=>{rememberSelections();estimate();updatePrimaryAction()});
   void bindAnalysisModel('#run-profile','#run-model','#run-model-status','#refresh-run-models',wb.runModelChoice,()=>{estimate();updatePrimaryAction()});
-  q('#show-data').onclick=()=>openUtility('data','数据更新时间');
+  q('#show-data').onclick=()=>openUtility('data','数据概览');
   qa('[data-progress-result]').forEach(b=>b.onclick=()=>{showPage('history');loadBatch(b.dataset.progressResult)});
   bindProgressRetries();
   qa('[data-research-variant],[data-research-symbol]').forEach(select=>select.onchange=()=>{
@@ -314,9 +329,7 @@ renderHistory=function(){
 const renderRunSurface=renderRun;
 renderRun=function(){
   renderRunSurface();updateRunClockStatus();
-  const updated=state.data.data_status?.items?.[0]?.updated_at;
   q('#show-data').textContent='查看数据';
-  if(updated)q('#show-data').title='最近更新 '+new Date(updated).toLocaleString('zh-CN');
   tickLocalClock();updatePrimaryAction();
 };
 function updateRunClockStatus(){
@@ -335,7 +348,7 @@ estimate=async function(){const target=q('#estimate');if(!target)return;const it
 const loadEditableSkill=loadSkill;
 loadSkill=async function(){if(q('#edit-skill')?.value==='daily-oracle')q('#edit-skill').value='market-common-shock';return loadEditableSkill()};
 const renderEditableModules=renderEditor;
-renderEditor=function(){renderEditableModules();q('[data-module="daily-oracle"]')?.remove();q('#edit-skill option[value="daily-oracle"]')?.remove();q('[data-module="market-common-shock"]')?.classList.add('active');qa('#editor textarea,#editor input').forEach(field=>field.addEventListener('input',()=>{const active=q('.module-button.active');if(active&&!active.dataset.dirty){active.dataset.dirty='true';active.textContent+=' •'}}))};
+renderEditor=function(){renderEditableModules();q('[data-module="daily-oracle"]')?.remove();q('#edit-skill option[value="daily-oracle"]')?.remove();q('[data-module="market-common-shock"]')?.classList.add('active');qa('#editor textarea,#editor input').forEach(field=>field.addEventListener('input',()=>{const active=q('.module-button.active');if(active&&!active.dataset.dirty){active.dataset.dirty='true'}}))};
 
 const showOriginalCandidate=window.showCandidate;
 window.showCandidate=function(batchId,key,symbol){showOriginalCandidate(batchId,key,symbol);const reports=state.selectedBatch?.variants?.[key]?.reports_by_symbol?.[symbol]||[];qa('#candidate-analysis .domain h4').forEach((heading,i)=>{if(reports[i])heading.textContent=moduleName(reports[i].domain)+' · '+dir(reports[i].verdict)})};
@@ -372,7 +385,7 @@ window.showCandidate=function(batchId,key,symbol){
   const row=state.selectedBatch?.variants?.[key]?.synthesis?.decisions?.find(r=>r.symbol===symbol);
   if(!row)return;
   const section=document.createElement('section');section.className='synthesis-detail';
-  section.innerHTML=`<h3>最终综合判断 · ${dir(row.direction)}</h3><p><b>主要依据：</b>${esc(row.thesis)}</p><p><b>最强反方：</b>${esc(row.antithesis)}</p><p><b>最终取舍：</b>${esc(row.resolution)}</p><p><b>为什么选择或放弃它：</b>${esc(row.comparison)}</p><p><b>还不知道：</b>${esc((row.unknowns||[]).join('；')||'无')}</p><p><b>何时失效：</b>${esc((row.invalidation||[]).join('；')||'未列明')}</p><details><summary>所引用的证据</summary>${(row.evidence_ids||[]).map(id=>`<p>${esc(id)}</p>`).join('')}</details>`;
+  section.innerHTML=`<h3>最终综合判断 · ${dir(row.direction)}</h3><p><b>主要依据：</b><span translate="${row.thesis?'no':'yes'}">${esc(row.thesis)}</span></p><p><b>反方证据：</b><span translate="${row.antithesis?'no':'yes'}">${esc(row.antithesis)}</span></p><p><b>最终取舍：</b><span translate="${row.resolution?'no':'yes'}">${esc(row.resolution)}</span></p><p><b>选取依据：</b><span translate="${row.comparison?'no':'yes'}">${esc(row.comparison)}</span></p><p><b>信息缺口：</b><span translate="${row.unknowns?.length?'no':'yes'}">${esc((row.unknowns||[]).join('；')||'无')}</span></p><p><b>失效条件：</b><span translate="${row.invalidation?.length?'no':'yes'}">${esc((row.invalidation||[]).join('；')||'未列明')}</span></p><details><summary>所引用的证据</summary>${(row.evidence_ids||[]).map(id=>`<p>${esc(id)}</p>`).join('')}</details>`;
   q('#candidate-analysis .aftermarket').before(section);
 };
 

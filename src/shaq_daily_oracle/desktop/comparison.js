@@ -9,20 +9,20 @@ const SHAQComparison = {
     const states={same:'相同',different:'不同',unknown:'未记录'};
     const direction={bullish:'看涨',bearish:'看跌',neutral:'中性',not_published:'未发布'};
     const usd=x=>x==null?'—':`${Number(x)<0?'-':''}$${Math.abs(Number(x)).toFixed(2)}`;
-    const reason=x=>x?.decision_reason || (x?.rejection_reasons||[]).join('；') || '见原始分析';
+    const reason=x=>{const value=x?.decision_reason || (x?.rejection_reasons||[]).join('；');return value?'<span translate="no">'+escape(value)+'</span>':'见原始分析';};
     const label=x=>escape(x?.label || '未记录版本');
     const outcome=x=>`${escape({final:'已复核',provisional:'初步',pending:'等待行情',empty:'空榜',failed:'失败'}[x?.status]||x?.status||'尚无账户回放')} · 净盈亏 ${usd(x?.net_pnl)}`;
     return `<h3>${label(value.left)} ↔ ${label(value.right)}</h3>
       <p class="muted">左：${escape(value.left?.trade_date||'未记录日期')} · ${label(value.left)}<br>右：${escape(value.right?.trade_date||'未记录日期')} · ${label(value.right)}</p>
       <p class="comparison-verdict">${value.controlled_method_comparison
-        ? '数据、模型、候选、日期与交易规则一致，可以对照方法输出；单次差异不代表效果已经得到证明。'
+        ? '数据、模型、候选、日期与交易规则一致。此处比较本次输出。'
         : '存在不同或未记录的输入，结果差异不能单独归因于方法。'}</p>
       <table class="table comparison-dimensions"><thead><tr><th>对照条件</th><th>核对结果</th></tr></thead><tbody>
       ${Object.entries(names).map(([key,name])=>`<tr><td>${name}</td><td>${states[value.dimensions?.[key]?.status]||'未记录'}</td></tr>`).join('')}</tbody></table>
       <details><summary>方法内容差异 · ${(value.changed_files||[]).length} 个文件</summary>
       ${(value.changed_files||[]).map(file=>`<h4>${escape(file.path)}</h4><pre class="method-diff">${escape(file.diff)}</pre>`).join('')||'<p>没有已知文件差异；缺少方法快照时不能据此认定相同。</p>'}</details>
       <table class="table"><thead><tr><th>股票</th><th>${label(value.left)}</th><th>${label(value.right)}</th></tr></thead><tbody>
-      ${(value.stocks||[]).map(row=>`<tr><td>${escape(row.symbol)}</td><td><b>${direction[row.left]||escape(row.left)}</b><p>${escape(reason(row.left_reason))}</p></td><td><b>${direction[row.right]||escape(row.right)}</b><p>${escape(reason(row.right_reason))}</p></td></tr>`).join('')||'<tr><td colspan="3">两份记录均无可比较的股票结果。</td></tr>'}</tbody></table>
+      ${(value.stocks||[]).map(row=>`<tr><td>${escape(row.symbol)}</td><td><b>${direction[row.left]||escape(row.left)}</b><p>${reason(row.left_reason)}</p></td><td><b>${direction[row.right]||escape(row.right)}</b><p>${reason(row.right_reason)}</p></td></tr>`).join('')||'<tr><td colspan="3">两份记录均无可比较的股票结果。</td></tr>'}</tbody></table>
       <h4>收盘后模拟回放</h4><p>${label(value.left)}：${outcome(value.outcomes?.left)}<br>${label(value.right)}：${outcome(value.outcomes?.right)}</p>
       <p class="muted">方向对错与扣费盈亏分开评价；练习、历史回放与前瞻成绩不混合。</p>`;
   }
