@@ -49,8 +49,8 @@ const SHAQTransfer={
     }
     build();
     q('#load-skill')?.remove();q('#team-sync')?.remove();
-    const copy=q('#copy-version');copy.textContent='新建本地草稿';q('.package-footer').prepend(copy);
-    q('.editor-toolbar').insertAdjacentHTML('beforeend','<button class="secondary" id="download-methods">下载</button><button class="primary" id="upload-methods">上传</button>');
+    const copy=q('#copy-version');copy.textContent='新建本地草稿';copy.className='secondary';
+    q('.editor-toolbar').insertAdjacentHTML('beforeend','<button class="secondary" id="download-methods">下载方法</button><button class="secondary" id="upload-methods">上传方法</button>');
     q('#download-methods').onclick=()=>openMethodTransfer('download');
     q('#upload-methods').onclick=()=>openMethodTransfer('upload');
     q('#edit-version').onchange=()=>{wb.draft='';q('#draft-id').value='';loadSkill();};

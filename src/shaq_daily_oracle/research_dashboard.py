@@ -195,7 +195,12 @@ class ResearchDashboardIndex:
         stamps = []
         for path in sorted(set(paths)):
             stamps.append(file_revision(path))
-        return tuple(stamps)
+        # Keep one bounded token per verified detail instead of retaining every
+        # dependency's path/stat tuple in the LRU. JSON boundaries preserve the
+        # exact ordered fields; ASCII escaping also supports POSIX byte names.
+        encoded = json.dumps(stamps, ensure_ascii=True, separators=(',', ':'),
+                             allow_nan=False).encode('ascii')
+        return hashlib.sha256(encoded).hexdigest()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database)
@@ -233,9 +238,10 @@ class ResearchDashboardIndex:
         )
         return connection
 
-    def rebuild(self) -> None:
+    def rebuild(self) -> dict[str, Any]:
         self.batches_root.mkdir(parents=True, exist_ok=True)
         batches, variants, predictions = [], [], []
+        verified_details = {}
         # Hashing evidence may take seconds. Do it before acquiring SQLite's
         # write transaction so simultaneous refreshes do not block each other.
         for root in sorted(self.batches_root.glob("LAB-*")):
@@ -249,6 +255,7 @@ class ResearchDashboardIndex:
             cutoff_status = "unknown"
             try:
                 detail = self.batch_detail(root.name)
+                verified_details[root.name] = detail
                 source_valid = True
                 candidate_count = len(detail["evidence"].get("candidates", []))
                 cutoff_status = str(detail["evidence"].get("cutoff_status", "unknown"))
@@ -298,23 +305,8 @@ class ResearchDashboardIndex:
             connection.executemany("INSERT INTO research_batches VALUES (?, ?, ?, ?, ?, ?, ?, ?)", batches)
             connection.executemany("INSERT INTO research_variants VALUES (?, ?, ?, ?, ?)", variants)
             connection.executemany("INSERT INTO research_predictions VALUES (?, ?, ?, ?, ?, ?)", predictions)
-            connection.commit()
-
-    def _find_evidence(self, evidence_hash: str) -> Path | None:
-        if not evidence_hash:
-            return None
-        evidence_root = self.batches_root.parent / "evidence" / evidence_hash
-        if evidence_root.is_dir():
-            return evidence_root
-        for path in self.batches_root.parent.glob("evidence-*/*"):
-            manifest = _read(path / "evidence_manifest.json", {})
-            if manifest.get("evidence_hash") == evidence_hash:
-                return path
-        return None
-
-    def overview(self) -> dict[str, Any]:
-        self.rebuild()
-        with closing(self._connect()) as connection:
+            # Capture the index before another refresh can replace its rows.
+            # The returned details were verified for exactly this transaction.
             batches = [dict(row) for row in connection.execute(
                 "SELECT * FROM research_batches ORDER BY trade_date DESC, batch_id DESC"
             )]
@@ -329,16 +321,122 @@ class ResearchDashboardIndex:
                 "COALESCE(SUM(correct), 0) AS correct FROM research_predictions "
                 "GROUP BY variant_key ORDER BY variant_key"
             )]
+            connection.commit()
+        return dict(batches=batches, versions=versions, performance=performance,
+                    verified_details=verified_details)
+
+    def _find_evidence(self, evidence_hash: str) -> Path | None:
+        if not evidence_hash:
+            return None
+        evidence_root = self.batches_root.parent / "evidence" / evidence_hash
+        if evidence_root.is_dir():
+            return evidence_root
+        for path in self.batches_root.parent.glob("evidence-*/*"):
+            manifest = _read(path / "evidence_manifest.json", {})
+            if manifest.get("evidence_hash") == evidence_hash:
+                return path
+        return None
+
+    def cached_overview(self) -> dict[str, Any]:
+        """Last rendered view for startup only; never an input to settlement.
+
+        It remains explicitly stale until overview() revalidates the sources.
+        Reading it does not enumerate evidence or open model-call documents.
+        """
+        try:
+            saved = _read(self.database.with_suffix('.overview.json'), {})
+            dashboard = saved.get('dashboard')
+            if (saved.get('schema_version') != 1 or not isinstance(dashboard, dict)
+                    or saved.get('sha256') != sha256_payload(dashboard)
+                    or not isinstance(dashboard.get('daily_results'), list)
+                    or not isinstance(dashboard.get('virtual_accounts'), dict)):
+                return {'loading': True}
+            return dict(dashboard, loading=True, cached=True)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {'loading': True}
+
+    def _settlement_check_signature(self):
+        root = self.batches_root.parent
+        # Keep a conservative set of candidates, not a cached financial view.
+        # With all sources initially valid, raw corruption can only REMOVE an
+        # account row. One exception: it can reveal a hidden predecessor. Watch
+        # all evidence on dates with hidden rows so that exception is immediate.
+        # Result, Skill, model-call and completion changes are always watched.
+        paths = set(self.batches_root.rglob('*.json'))
+        paths.update(self._minute_store.root.glob('*/observations/*.json'))
+        for folder in ('model_annotations', 'model_identity_links',
+                       'entry_exceptions', 'hidden_history'):
+            paths.update((root / folder).glob('*.json'))
+        hidden_dates = {_read(path, {}).get('batch_id', '')[4:14]
+                        for path in (root / 'hidden_history').glob('*.json')}
+        evidence_roots = set()
+        for day in hidden_dates:
+            for manifest_path in self.batches_root.glob(f'LAB-{day}*/batch_manifest.json'):
+                manifest = _read(manifest_path, {})
+                evidence = self._find_evidence(manifest.get('batch_identity', {}).get('evidence_hash', ''))
+                if evidence:
+                    evidence_roots.add(evidence)
+        for evidence in evidence_roots:
+            paths.update(path for path in evidence.rglob('*') if path.is_file())
+        return sha256_payload([file_revision(path) for path in sorted(paths)])
+
+    def settlement_check_rows(self):
+        """Reuse due metadata while its completion inputs are unchanged.
+
+        Only dates and completion flags are retained. The display snapshot is
+        never read here, and a due operation still validates its actual inputs.
+        This does not consume retries or manufacture a retrieval receipt.
+        """
+        signature = self._settlement_check_signature()
+        path = self.database.with_suffix('.settlement-check.json')
+        try:
+            saved = _read(path, {})
+            unsigned = {key: value for key, value in saved.items() if key != 'sha256'}
+            if (saved.get('schema_version') == 2 and saved.get('sources') == signature
+                    and isinstance(saved.get('rows'), list)
+                    and saved.get('sha256') == sha256_payload(unsigned)):
+                return saved['rows']
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        overview = self.overview()
+        verified = self.account_rows(overview['daily_results'])
+        rows = [{'trade_date': row['trade_date'],
+                 'minute': {'status': row.get('minute', {}).get('status')},
+                 'labels': {symbol: {'status': value.get('status')}
+                            for symbol, value in row.get('labels', {}).items()}}
+                for row in verified]
+        # An invalid batch can become readable after its evidence is restored.
+        # Do not retain a decision which omitted such a batch.
+        all_valid = all(batch.get('source_valid') for batch in overview.get('batches', []))
+        if all_valid and signature == self._settlement_check_signature():
+            from .settings import _atomic_json
+            saved = dict(schema_version=2, sources=signature, rows=rows)
+            try:
+                _atomic_json(path, dict(saved, sha256=sha256_payload(saved)),
+                             retry_windows_readers=True)
+            except OSError:
+                pass  # Losing a disposable scheduling cache only costs a recheck.
+        return rows
+
+    def overview(self) -> dict[str, Any]:
+        snapshot = self.rebuild()
+        batches, versions, performance, verified_details = (
+            snapshot[key] for key in ('batches', 'versions', 'performance', 'verified_details'))
+        if any(not batch['source_valid'] for batch in batches):
+            try:
+                self.database.with_suffix('.settlement-check.json').unlink(missing_ok=True)
+            except OSError:
+                pass
         latest = None
         for row in batches:
             if not row["source_valid"]:
                 continue
             try:
-                latest = self.batch_detail(row["batch_id"])
+                latest = verified_details[row['batch_id']]
                 break
             except (ResearchDashboardError, ResearchBatchError):
                 continue
-        daily_results = self._daily_results(batches)
+        daily_results = self._daily_results(batches, verified_details=verified_details)
         from .virtual_accounts import AccountStore
         accounts = AccountStore(self.batches_root.parent / 'virtual_accounts').view(
             self.account_rows(daily_results))
@@ -360,6 +458,16 @@ class ResearchDashboardIndex:
             if accounts.get('rules'):
                 result['balance_preview'] = project_saved_balances(accounts, daily_results)
         result['daily_results'] = [row for row in daily_results if not self._history_deleted(row)]
+        # Persist only the display view. Full reports are loaded and verified
+        # independently when opened; cached values never feed account rules.
+        from .settings import _atomic_json
+        snapshot = dict(result, latest=None)
+        try:
+            _atomic_json(self.database.with_suffix('.overview.json'), {
+                'schema_version': 1, 'dashboard': snapshot, 'sha256': sha256_payload(snapshot),
+            }, retry_windows_readers=True)
+        except OSError:
+            pass  # A disposable cache cannot make verified history unavailable.
         return result
 
     def _history_deleted(self, row):
@@ -413,7 +521,8 @@ class ResearchDashboardIndex:
             output.append(dict(row, minute=minute))
         return output
 
-    def _daily_results(self, batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _daily_results(self, batches: list[dict[str, Any]], *,
+                       verified_details: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Build the simple, comparable research replay view from immutable files.
 
         SQLite remains only an index.  This view deliberately uses official
@@ -427,7 +536,8 @@ class ResearchDashboardIndex:
             if not batch.get('source_valid'):
                 continue
             try:
-                detail = self.batch_detail(batch['batch_id'])
+                detail = (verified_details[batch['batch_id']] if verified_details is not None
+                          else self.batch_detail(batch['batch_id']))
             except (ResearchDashboardError, ResearchBatchError):
                 continue
             details[batch['batch_id']] = detail

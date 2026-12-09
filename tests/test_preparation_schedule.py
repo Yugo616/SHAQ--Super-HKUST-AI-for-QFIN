@@ -82,7 +82,7 @@ class PreparationScheduleTests(unittest.TestCase):
                 calls.append('forecast')
                 return {'job_id': 'job-fixture', 'status': 'queued'}
 
-            def job_statuses(self):
+            def job_statuses(self, **kwargs):
                 return [{'job_id': 'job-fixture', 'status': 'complete'}]
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -125,7 +125,7 @@ class PreparationScheduleTests(unittest.TestCase):
                 calls.append('forecast')
                 return {'job_id': 'job-fixture', 'status': 'queued'}
 
-            def job_statuses(self):
+            def job_statuses(self, **kwargs):
                 return [{'job_id': 'job-fixture', 'status': 'complete'}]
 
         with tempfile.TemporaryDirectory() as tmp:

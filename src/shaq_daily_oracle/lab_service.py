@@ -253,6 +253,8 @@ class LabService:
         """Start one credential-free price/result refresh across app instances."""
         now = datetime.now(ET)
         prior = self.result_refresh_status()
+        if prior.get('status') == 'running':
+            return {**prior, 'status': 'already_running'}
         retry_at = prior.get('next_retry_at')
         automatic_retry = False
         if not manual and retry_at:
@@ -300,13 +302,33 @@ class LabService:
             if not retry_targets['batches'] and not retry_targets['dates'] and not selected_stages:
                 return {**prior, 'status': 'nothing_to_retry'}
         if not manual and not retry_failed_only and eligible_dates is None and hasattr(self, 'dashboard'):
-            from .minute_settlements import (load_settlement_attempts,
-                                             record_settlement_attempt,
-                                             settlement_due_dates)
-            rows = self.dashboard.overview().get('daily_results', [])
+            from .minute_settlements import load_settlement_attempts, settlement_due_dates
+            from datetime import date
+            attempts = load_settlement_attempts(self.paths.research_root)
+            possible = []
+            for root in self.paths.batches_root.glob('LAB-*'):
+                try:
+                    day = date.fromisoformat(root.name[4:14]).isoformat()
+                except ValueError:
+                    continue
+                possible.append({'trade_date': day})
+            # This is a conservative clock-only gate: unknown rows count as
+            # unfinished. Completion metadata then filters candidate dates;
+            # actual due work is fully verified before consuming a retry.
+            if not settlement_due_dates(possible, now, attempts, app_open=True):
+                return {'status': 'not_due', 'eligible_dates': []}
             eligible_dates = settlement_due_dates(
-                self.dashboard.account_rows(rows), now,
-                load_settlement_attempts(self.paths.research_root), app_open=True)
+                self.dashboard.settlement_check_rows(), now,
+                attempts, app_open=True)
+            if not eligible_dates:
+                return {'status': 'not_due', 'eligible_dates': []}
+            # The cheap cache is a conservative candidate set. A raw source
+            # may since have become unavailable; a false positive must not
+            # spend that day's retry before any price request was possible.
+            overview = self.dashboard.overview()
+            eligible_dates = settlement_due_dates(
+                self.dashboard.account_rows(overview['daily_results']), now,
+                attempts, app_open=True)
             if not eligible_dates:
                 return {'status': 'not_due', 'eligible_dates': []}
         lock = FileLock(
@@ -485,7 +507,7 @@ class LabService:
         profile = DataProfile.from_dict(self.settings.load()['data_profile'])
         return prepare_research_history(self.paths, profile, now=now, deadline_et=deadline)
 
-    def state(self) -> dict[str, Any]:
+    def state(self, *, include_history: bool = True) -> dict[str, Any]:
         now = datetime.now(ET)
         settings = self.settings.public_settings()
         storage = shutil.disk_usage(self.paths.research_root)
@@ -504,16 +526,16 @@ class LabService:
                 "requires_separate_setup": True,
             },
             "settings": settings,
-            "versions": self.history_linked_versions(),
+            "versions": self.history_linked_versions() if include_history else self.registry.selectable_versions(),
             "drafts": drafts,
             "skill_explanations": SKILL_EXPLANATIONS,
             "storage": {
                 "free_bytes": storage.free,
                 "total_bytes": storage.total,
             },
-            "dashboard": self.dashboard.overview(),
+            "dashboard": self.dashboard.overview() if include_history else self.dashboard.cached_overview(),
             "data_status": self.data_status(),
-            "jobs": self.job_statuses(),
+            "jobs": self.job_statuses(include_historical_progress=False),
             "result_refresh": self.result_refresh_status(),
         }
 
@@ -553,9 +575,9 @@ class LabService:
             jobs = cached['jobs']
             if any(observed_job_status(root, row).get('status') != row.get('status')
                    for row in jobs if row.get('status') in {'queued', 'running'}):
-                jobs = self.job_statuses()
+                jobs = self.job_statuses(include_historical_progress=False)
         else:
-            jobs = self.job_statuses()
+            jobs = self.job_statuses(include_historical_progress=False)
         current = sha256_payload({'source': source,
             'live_jobs': [(row.get('job_id'), row.get('status'), row.get('live_state')) for row in jobs],
         })
@@ -1648,7 +1670,8 @@ class LabService:
                 continue
         return versions
 
-    def job_statuses(self, *, batch_id: str | None = None) -> list[dict[str, Any]]:
+    def job_statuses(self, *, batch_id: str | None = None,
+                     include_historical_progress: bool = True) -> list[dict[str, Any]]:
         from .job_corrections import corrected_status, observed_job_status
         from .research_progress import summarize_job
         stored = {}
@@ -1670,6 +1693,7 @@ class LabService:
             stored.update({key: dict(value) for key, value in self.jobs.items()})
         if batch_id is not None:
             stored = {key: row for key, row in stored.items() if row.get('batch_id') == batch_id}
+        today = datetime.now(ET).date()
         for job_id, row in stored.items():
             row = observed_job_status(self.paths.research_root, corrected_status(self.paths.research_root, row))
             if (not row.get('model') and row.get('model_profile_id')
@@ -1688,6 +1712,16 @@ class LabService:
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
             stored[job_id] = row
+            try:
+                started = datetime.fromisoformat(row.get('started_at_et', ''))
+                current = started.tzinfo is None or started.astimezone(ET).date() == today
+            except (TypeError, ValueError):
+                current = True
+            if (not include_historical_progress and batch_id is None and not current
+                    and row.get('status') not in {'queued', 'running'}):
+                # The workbench shows today's progress. Historical replay asks
+                # for its batch explicitly and still reads every original event.
+                continue
             row["research_progress"] = ResearchProgressLog(
                 self.paths.research_root / "jobs" / f"{job_id}-research.jsonl"
             ).read_display()

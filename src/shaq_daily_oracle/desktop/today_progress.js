@@ -188,7 +188,7 @@ const SHAQProgress = (() => {
     const status = value => ({queued:'等待开始',running:'分析中',complete:'已完成',partial_failure:'部分失败',failed:'失败',stopped:'已停止',cancelled:'已取消',incomplete:'未完成'}[value] || value);
     return rows.map(job => {
       const date = job.started_at_et ? new Date(job.started_at_et) : null;
-      const time = date && Number.isFinite(date.getTime()) ? date.toLocaleTimeString('zh-CN',{hour12:false}) : '等待启动';
+      const time = date && Number.isFinite(date.getTime()) ? date.toLocaleTimeString('zh-CN',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false})+' 开始 · 美东' : '等待启动';
       const previousDay=etDay(job.started_at_et)&&etDay(job.started_at_et)!==etDay(now);
       const carry = previousDay ? ` · 历史未完成（${etDay(job.started_at_et)}）` : '';
       const versionsHtml = Object.entries(job.variant_progress || {}).map(([key,value])=>{
@@ -201,12 +201,12 @@ const SHAQProgress = (() => {
         const failure=job.variant_errors?.[key]||progress.rows.filter(row=>row.status==='failed').at(-1)||{};
         const reason=value==='failed'?`<p class="status bad">${esc(failureText(failure))}</p>`:'';
         const completed=executionState==='complete';
-        const text=completed?'已完成':progress.total===null?'等待任务清单':`${progress.complete} / ${progress.total} 项`;
+        const text=progress.total===null?(completed?'':'等待任务清单'):`${progress.complete} / ${progress.total} 项`;
         const bar=completed?`<progress max="1" value="1" aria-label="${esc(names(key))}：已完成"></progress>`:
           progress.total===null?'':`<progress max="${Math.max(1,progress.total)}" value="${progress.complete}" aria-label="${esc(names(key))}：${esc(text)}"></progress>`;
         return `<details class="research-progress variant-progress" data-view-key="${esc(key)}" data-progress-variant="${esc(key)}"><summary><span>${esc(names(key))} · ${esc(status(executionState))}</span>${bar}<small>${text}</small></summary>${reason}${compactResearchHtml(progress,executionState,now)}</details>`;
       }).join('');
-      return `<article class="progress-batch" data-progress-job="${esc(job.job_id)}"><header><span>${esc(previousDay?carry.slice(3):'本次运行')}</span><b>${esc(status(job.status))}</b></header>${overallHtml(job,now)}${versionsHtml}<details class="progress-stage-details" data-view-key="stages"><summary>数据与汇总详情</summary>${preparationHtml(job)}${finalizationHtml(job,names)}</details><div class="progress-actions">${job.batch_id ? `<button class="text-button" data-progress-result="${esc(job.batch_id)}">查看结果</button>` : ''}${retryVersions(job).length && !active(job) ? `<button class="secondary" data-progress-retry="${esc(job.job_id)}">${job.batch_id?'继续未完成分析':'重试数据准备'}</button>` : ''}</div></article>`;
+      return `<article class="progress-batch" data-progress-job="${esc(job.job_id)}"><header><span>${esc(previousDay?carry.slice(3):time)}</span><span>${esc(job.model||status(job.status))}</span></header>${overallHtml(job,now)}${versionsHtml}<details class="progress-stage-details" data-view-key="stages"><summary>数据与汇总详情</summary>${preparationHtml(job)}${finalizationHtml(job,names)}</details><div class="progress-actions">${job.batch_id ? `<button class="text-button" data-progress-result="${esc(job.batch_id)}">查看结果</button>` : ''}${retryVersions(job).length && !active(job) ? `<button class="secondary" data-progress-retry="${esc(job.job_id)}">${job.batch_id?'继续未完成分析':'重试数据准备'}</button>` : ''}</div></article>`;
     }).join('');
   }
   function researchHtml(events, legacyReports, selection={}) {

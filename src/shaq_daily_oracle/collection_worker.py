@@ -147,12 +147,14 @@ def execute_operation(operation, payload):
     if operation == 'public_history':
         from .public_history_recovery import PublicHistoryRecovery
         recovery = PublicHistoryRecovery(provider, payload['recovery_config'],
-            checkpoint_root=payload.get('history_checkpoint_root'), etfs=payload.get('etfs', []))
+            checkpoint_root=payload.get('history_checkpoint_root'), etfs=payload.get('etfs', []),
+            preferred_chart_url=payload.get('preferred_chart_url'))
         rows = recovery._history_inline(payload['symbols'],
             start=date.fromisoformat(payload['start']), end=date.fromisoformat(payload['end']),
             interval=payload.get('interval', '1d'), prepost=payload.get('prepost', False))
         return {'rows': rows, 'diagnostics': recovery.diagnostics,
-                'source_documents': recovery.source_documents}
+                'source_documents': recovery.source_documents,
+                'preferred_chart_url': recovery._working_chart_url}
     yf = provider._module()
     # This directory is parent-independent and never contains a durable request.
     # ExitStack closes the session/databases before deleting it (also on Windows).

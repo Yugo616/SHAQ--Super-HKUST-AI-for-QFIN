@@ -62,6 +62,193 @@ class FakeEvents:
 
 
 class ResearchCollectionTests(unittest.TestCase):
+    def test_public_empty_group_keeps_later_healthy_stock_groups(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+        from shaq_daily_oracle.data_providers import DataProviderError, YFinanceProvider
+        from shaq_daily_oracle.public_history_recovery import PublicHistoryRecovery
+
+        for kind in ('connection_error', 'auth_error', 'protocol_error'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as name:
+                requests = []
+                profile = replace(self.profile(), batch_size=80)
+                provider = PublicHistoryRecovery(YFinanceProvider(profile), {})
+                fake = FakeMarket()
+                first_group = set()
+                failed_symbol = []
+                def request(symbols, **kwargs):
+                    if kwargs.get('interval') == '1d':
+                        return fake.history(symbols, **kwargs)
+                    requests.append(list(symbols))
+                    if not first_group:
+                        first_group.update(symbols)
+                        failed_symbol.append(symbols[-1])
+                    return provider._history_inline(symbols, **kwargs)
+                def fetch(symbol, **kwargs):
+                    if symbol == failed_symbol[0]:
+                        raise DataProviderError('private failure', diagnostic={'kind': kind})
+                    if symbol in first_group:
+                        return []
+                    return fake.recent_intraday([symbol], cutoff=None)[symbol]
+                with patch.object(provider, 'history', side_effect=request), \
+                        patch.object(provider, '_chart', side_effect=fetch), \
+                        patch.object(provider, 'option_surface', side_effect=fake.option_surface):
+                    evidence = collect_research_evidence(root=Path(name) / 'evidence', package_root=PACKAGE_ROOT,
+                        profile=profile, sec_identity='Research test@example.edu',
+                        observed_at=datetime(2026, 9, 4, 8, 45, tzinfo=ZoneInfo('America/New_York')),
+                        market_provider=provider, metadata_provider=FakeMetadata(), event_provider=FakeEvents())
+                self.assertGreater(len(requests), 2)
+                observations = evidence.manifest['provider_manifest']['premarket_observations']
+                self.assertTrue(all(observations[s]['status'] == 'no_data' for s in first_group))
+                healthy = {s for s, row in observations.items() if row['status'] == 'collected'}
+                self.assertTrue(healthy)
+                self.assertTrue({row['symbol'] for row in evidence.candidate_intake['candidates']} & healthy)
+                failures = [row for row in provider.diagnostics if row['status'] == 'provider_error']
+                self.assertEqual(len(failures), 1)
+                self.assertEqual(failures[0]['diagnostic']['kind'], kind)
+
+    def test_answered_empty_stock_group_is_no_data_live_and_daily_fallback_in_replay(self):
+        from dataclasses import replace
+        from shaq_daily_oracle.data_providers import DataProviderError
+        from shaq_daily_oracle.research_collection import _benchmark_rows
+        benchmarks, _ = _benchmark_rows(PACKAGE_ROOT / 'config/market-benchmarks.csv')
+        for replay in (False, True):
+            with self.subTest(replay=replay), tempfile.TemporaryDirectory() as name:
+                calls = []
+                class Market(FakeMarket):
+                    supports_partial_history = True
+                    def recent_intraday(self, symbols, *, cutoff):
+                        calls.append((list(symbols), cutoff))
+                        if len(calls) == 1:
+                            return {s: [] for s in symbols}
+                        if not set(symbols).issubset(benchmarks):
+                            raise DataProviderError('offline', diagnostic={'kind': 'connection_error'})
+                        return super().recent_intraday(symbols, cutoff=cutoff)
+                root = Path(name) / 'evidence'
+                args = dict(root=root, package_root=PACKAGE_ROOT,
+                    profile=replace(self.profile(), batch_size=80), sec_identity='Research test@example.edu',
+                    observed_at=datetime(2026, 9, 6 if replay else 4, 8, 45, tzinfo=ZoneInfo('America/New_York')),
+                    allow_replay=replay, market_provider=Market(), metadata_provider=FakeMetadata(), event_provider=FakeEvents())
+                if replay:
+                    evidence = collect_research_evidence(**args)
+                    self.assertEqual(evidence.manifest['cutoff_status'], 'late_research_only')
+                    self.assertTrue(evidence.candidate_intake['candidates'])
+                    observations = evidence.manifest['provider_manifest']['premarket_observations']
+                    self.assertTrue(all(row['status'] == 'no_data' for row in observations.values()))
+                    failures = json.loads((root / 'raw/market_collection_status.json').read_text())['failed_groups']
+                    self.assertTrue(failures)
+                    self.assertTrue(all(row['diagnostic']['kind'] == 'connection_error' for row in failures))
+                else:
+                    with self.assertRaisesRegex(ResearchCollectionError, '^no_data'):
+                        collect_research_evidence(**args)
+                    self.assertFalse((root / 'manifest.json').exists())
+                self.assertGreater(len(calls), 2)
+                self.assertTrue(any(set(group).issubset(benchmarks) for group, _ in calls))
+                self.assertTrue(all(cutoff.date().isoformat() == '2026-09-04' for _, cutoff in calls))
+
+    def test_all_stock_groups_failed_keep_stock_error_when_benchmark_also_fails(self):
+        from shaq_daily_oracle.data_providers import DataProviderError
+        from shaq_daily_oracle.research_collection import _benchmark_rows
+        benchmarks, _ = _benchmark_rows(PACKAGE_ROOT / 'config/market-benchmarks.csv')
+        for replay in (False, True):
+            with self.subTest(replay=replay), tempfile.TemporaryDirectory() as name:
+                class Market(FakeMarket):
+                    supports_partial_history = True
+                    def recent_intraday(self, symbols, **kwargs):
+                        kind = 'no_data' if set(symbols).issubset(benchmarks) else 'connection_error'
+                        raise DataProviderError('failed', diagnostic={'kind': kind})
+                root = Path(name) / 'evidence'
+                with self.assertRaises(ResearchCollectionError) as caught:
+                    collect_research_evidence(root=root, package_root=PACKAGE_ROOT,
+                        profile=self.profile(), sec_identity='Research test@example.edu', allow_replay=replay,
+                        observed_at=datetime(2026, 9, 6 if replay else 4, 8, 45, tzinfo=ZoneInfo('America/New_York')),
+                        market_provider=Market(), metadata_provider=FakeMetadata(), event_provider=FakeEvents())
+                self.assertEqual(caught.exception.diagnostic['kind'], 'connection_error')
+                self.assertFalse((root / 'manifest.json').exists())
+
+    def test_failed_market_group_preserves_healthy_groups_and_missing_status(self):
+        from dataclasses import replace
+        from shaq_daily_oracle.data_providers import DataProviderError
+
+        for component in ('history', 'premarket'):
+            with self.subTest(component=component), tempfile.TemporaryDirectory() as name:
+                calls = []
+                failed_symbols = []
+                class Market(FakeMarket):
+                    supports_partial_history = True
+
+                    def request(self, stage, symbols, fetch, **kwargs):
+                        calls.append((stage, list(symbols)))
+                        if stage == component and len([c for c in calls if c[0] == stage]) == 2:
+                            failed_symbols.extend(symbols)
+                            raise DataProviderError('private provider payload', diagnostic={'kind': 'connection_error'})
+                        return fetch(symbols, **kwargs)
+
+                    def history(self, symbols, **kwargs):
+                        return self.request('history', symbols, super().history, **kwargs)
+
+                    def recent_intraday(self, symbols, **kwargs):
+                        return self.request('premarket', symbols, super().recent_intraday, **kwargs)
+
+                evidence = collect_research_evidence(
+                    root=Path(name) / 'evidence', package_root=PACKAGE_ROOT,
+                    profile=replace(self.profile(), batch_size=80), sec_identity='Research test@example.edu',
+                    observed_at=datetime(2026, 9, 4, 8, 45, tzinfo=ZoneInfo('America/New_York')),
+                    market_provider=Market(), metadata_provider=FakeMetadata(), event_provider=FakeEvents())
+                self.assertGreater(len([c for c in calls if c[0] == component]), 2)
+                self.assertIn('AAPL', {c['symbol'] for c in evidence.candidate_intake['candidates']})
+                raw = (evidence.root / 'raw/market_collection_status.json').read_text()
+                failures = json.loads(raw)['failed_groups']
+                self.assertEqual(len(failures), 1)
+                self.assertEqual(failures[0]['component'], component)
+                self.assertEqual(failures[0]['symbols'], failed_symbols)
+                self.assertEqual(failures[0]['diagnostic']['kind'], 'connection_error')
+                self.assertNotIn('private provider payload', raw)
+                if component == 'premarket':
+                    observations = evidence.manifest['provider_manifest']['premarket_observations']
+                    self.assertTrue(all(observations[s]['status'] != 'collected' for s in failed_symbols))
+                    self.assertEqual(observations['AAPL']['status'], 'collected')
+
+    def test_unsafe_market_group_failure_still_aborts(self):
+        from shaq_daily_oracle.data_providers import DataProviderError
+        for kind in ('auth_error', 'protocol_error', 'resource_exhausted', 'worker_crash'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as name:
+                calls = []
+                class Market(FakeMarket):
+                    supports_partial_history = True
+                    def recent_intraday(self, symbols, **kwargs):
+                        calls.append(symbols)
+                        raise DataProviderError('stop', diagnostic={'kind': kind})
+                with self.assertRaises(ResearchCollectionError) as error:
+                    collect_research_evidence(root=Path(name) / 'evidence', package_root=PACKAGE_ROOT,
+                        profile=self.profile(), sec_identity='Research test@example.edu',
+                        observed_at=datetime(2026, 9, 4, 8, 45, tzinfo=ZoneInfo('America/New_York')),
+                        market_provider=Market(), metadata_provider=FakeMetadata(), event_provider=FakeEvents())
+                self.assertEqual(error.exception.diagnostic['kind'], kind)
+                self.assertEqual(len(calls), 1)
+
+    def test_all_stock_groups_failed_cannot_publish_with_only_benchmarks(self):
+        from shaq_daily_oracle.data_providers import DataProviderError
+        from shaq_daily_oracle.research_collection import _benchmark_rows
+        benchmarks, _ = _benchmark_rows(PACKAGE_ROOT / 'config/market-benchmarks.csv')
+        calls = []
+        class Market(FakeMarket):
+            supports_partial_history = True
+            def recent_intraday(self, symbols, **kwargs):
+                calls.append(symbols)
+                if not set(symbols).issubset(benchmarks):
+                    raise DataProviderError('offline', diagnostic={'kind': 'connection_error'})
+                return super().recent_intraday(symbols, **kwargs)
+        with tempfile.TemporaryDirectory() as name:
+            with self.assertRaises(ResearchCollectionError) as error:
+                collect_research_evidence(root=Path(name) / 'evidence', package_root=PACKAGE_ROOT,
+                    profile=self.profile(), sec_identity='Research test@example.edu',
+                    observed_at=datetime(2026, 9, 4, 8, 45, tzinfo=ZoneInfo('America/New_York')),
+                    market_provider=Market(), metadata_provider=FakeMetadata(), event_provider=FakeEvents())
+            self.assertEqual(error.exception.diagnostic['kind'], 'connection_error')
+            self.assertTrue(any(set(group).issubset(benchmarks) for group in calls))
+            self.assertFalse((Path(name) / 'evidence/manifest.json').exists())
+
     def test_new_collection_uses_later_preopen_bars_but_never_open(self):
         from datetime import date
         cutoff=datetime(2026,9,4,9,25,tzinfo=ZoneInfo('America/New_York'))

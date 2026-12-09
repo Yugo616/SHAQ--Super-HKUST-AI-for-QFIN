@@ -17,6 +17,12 @@ def is_transient_diagnostic(diagnostic):
     return isinstance(diagnostic, dict) and diagnostic.get('kind') in _TRANSIENT
 
 
+def is_isolatable_market_group_failure(diagnostic):
+    """A whole unavailable group may be skipped, never a shared unsafe failure."""
+    return isinstance(diagnostic, dict) and diagnostic.get('kind') in {
+        'connection_error', 'timeout', 'provider_unavailable', 'no_data'}
+
+
 def sanitize_diagnostic(value, stage=None):
     """Only bounded numeric codes and fixed classifications cross the worker boundary."""
     value = value if isinstance(value, dict) else {}

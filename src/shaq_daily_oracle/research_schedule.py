@@ -1,6 +1,7 @@
 """Local research scheduler. This module never imports a broker."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import os
 import plistlib
@@ -22,16 +23,22 @@ from .update_admission import guarded_worker
 from .background_process import background_process_options
 from .data_retry import is_transient_diagnostic
 from .hashing import sha256_payload
+from .research_power import hold_idle_sleep
 
 ET = ZoneInfo("America/New_York")
 SERVICE_LABEL = "org.shaq.daily-oracle.research"
+JOB_POLL_SECONDS = 5
+
+
+def _schedule_configuration(paths):
+    path = paths.research_root / "schedule.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+        "enabled": False, "start_et": "08:35:00", "selections": [], "model_profile_id": "",
+    }
 
 
 def schedule_status(paths):
-    path = paths.research_root / "schedule.json"
-    value = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
-        "enabled": False, "start_et": "08:35:00", "selections": [], "model_profile_id": "",
-    }
+    value = _schedule_configuration(paths)
     now = datetime.now(ET)
     session = market_session(now.date())
     if session is None:
@@ -204,6 +211,37 @@ def preparation_window(now, start_et, lead_minutes):
     return start if start - timedelta(minutes=lead_minutes) <= now < start else None
 
 
+def _configured_preparation_deadline(paths, now, start_et):
+    try:
+        config = json.loads((paths.package_root / 'config/research-preparation.json').read_text(encoding='utf-8'))
+        return preparation_window(now, start_et, config['lead_minutes'])
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return None
+
+
+def _current_enabled_schedule(paths):
+    try:
+        value = _schedule_configuration(paths)
+        return value if value['enabled'] else None
+    except (KeyError, OSError, TypeError, ValueError):
+        return None
+
+
+def _wait_for_scheduled_start(paths, start_et, deadline, monotonic_deadline):
+    while True:
+        current = _current_enabled_schedule(paths)
+        if current is None or current.get('start_et') != start_et:
+            return None
+        now = datetime.now(ET)
+        state = due_status(now, start_et)
+        if state != 'waiting':
+            return current, now, state
+        remaining = min((deadline - now).total_seconds(), monotonic_deadline - time.monotonic())
+        if remaining <= 0:
+            return None
+        time.sleep(min(remaining, JOB_POLL_SECONDS))
+
+
 def _collection_recovery_due(saved, value, now):
     """Only failed acquisition before a batch exists is safe to restart automatically."""
     if (saved.get('status') != 'failed' or saved.get('error_type') != 'ResearchCollectionError'
@@ -234,7 +272,8 @@ def run_research_worker(paths):
     lab = None
     state = None
     recovery_pending = False
-    prepared = {}
+    awake = ExitStack()
+    protecting = False
     try:
         value = schedule_status(paths)
         lab = LabService(paths)
@@ -243,8 +282,12 @@ def run_research_worker(paths):
         now = datetime.now(ET)
         state = due_status(now, value["start_et"])
         if state == 'waiting' and hasattr(lab, 'prepare_if_due'):
+            deadline = _configured_preparation_deadline(paths, now, value['start_et'])
+            if deadline is not None:
+                monotonic_deadline = time.monotonic() + (deadline - now).total_seconds()
+                protecting = awake.enter_context(hold_idle_sleep())
             try:
-                prepared = lab.prepare_if_due(now=now, start_et=value['start_et'])
+                lab.prepare_if_due(now=now, start_et=value['start_et'])
             except Exception as exc:
                 # Prior-history preparation is maintenance, not an attempted
                 # forecast. It must never create a failed automatic-run ledger.
@@ -256,10 +299,20 @@ def run_research_worker(paths):
                     })
                 except Exception:
                     pass  # Diagnostic persistence cannot cancel the forecast.
-            # Preparation may consume the final seconds before the scheduled
-            # start while this worker owns schedule.lock; check the clock again.
-            now = datetime.now(ET)
-            state = due_status(now, value['start_et'])
+            if deadline is not None:
+                # With an assertion, bridge the remaining preparation window.
+                # Otherwise only recheck admission before the worker returns.
+                handoff = _wait_for_scheduled_start(
+                    paths, value['start_et'], deadline,
+                    monotonic_deadline if protecting else time.monotonic(),
+                )
+                if handoff is None:
+                    state = 'waiting'
+                    return 0
+                value, now, state = handoff
+            else:
+                now = datetime.now(ET)
+                state = due_status(now, value['start_et'])
         if state in {"waiting", "closed"}:
             return 0
         ledger = paths.research_root / "automatic_runs" / f"{now.date()}.json"
@@ -287,10 +340,16 @@ def run_research_worker(paths):
                 'message': '正在恢复行情采集，复用已取得的历史行情', 'heartbeat': now.isoformat()})
         _atomic_json(ledger, {"status": "running", "started_at": now.isoformat(),
                               'collection_recovery_count': recovery_count})
+        if not protecting:
+            protecting = awake.enter_context(hold_idle_sleep())
         job = lab.start_batch(selections=value["selections"], model_profile_id=value["model_profile_id"],
                               **({'model': value['model']} if value.get('model') else {}))
         while True:
-            current = next((x for x in lab.job_statuses() if x["job_id"] == job["job_id"]), job)
+            if protecting and _current_enabled_schedule(paths) is None:
+                awake.close()
+                protecting = False
+            current = next((x for x in lab.job_statuses(include_historical_progress=False)
+                            if x["job_id"] == job["job_id"]), job)
             _atomic_json(paths.research_root / "schedule_status.json", {"message": current.get("message", "运行中"), "heartbeat": datetime.now(ET).isoformat()})
             if current["status"] not in {"queued", "running"}:
                 result = {**current, 'collection_recovery_count': recovery_count}
@@ -299,7 +358,7 @@ def run_research_worker(paths):
                 recovery_pending = (due_status(retry_at, value['start_et']) == 'due'
                                     and _collection_recovery_due(result, value, retry_at))
                 return 0
-            time.sleep(5)
+            time.sleep(JOB_POLL_SECONDS)
     except Exception as exc:
         _atomic_json(paths.research_root / 'schedule_status.json', {
             'message': '自动运行失败：' + str(exc), 'recorded_at': datetime.now(ET).isoformat(),
@@ -312,7 +371,10 @@ def run_research_worker(paths):
     finally:
         # Release the file lock, but also avoid pre-start maintenance below:
         # non-overlapping OS schedulers will not launch another worker until exit.
-        lock.release()
+        try:
+            awake.close()
+        finally:
+            lock.release()
         try:
             if lab is not None:
                 # First finish the time-sensitive forecast decision. Historical

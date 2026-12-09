@@ -91,6 +91,42 @@ def main():
                 wait("Boolean(document.querySelector('#run .version-check'))")
                 wait("Boolean(document.querySelector('#run-model')?.value)")
                 wait("Boolean(document.querySelector('#auto-model-name')?.value)")
+                window.evaluate_js("""
+                    window.fixtureSavedConnections=state.data.settings.model_profiles;
+                    window.fixtureSavedRunChoice={...wb.runModelChoice};
+                    window.fixtureSavedAutoChoice=JSON.stringify(wb.autoModelChoice);
+                    state.data.settings.model_profiles=fixtureSavedConnections.filter(p=>p.profile_id==='codex-picker');
+                    wb.runModelChoice={profile_id:'codex-picker',model:'fixture-model'};
+                    renderRun();
+                """)
+                wait("document.querySelector('#run-model').value==='fixture-model'")
+                for action in ('connect-claude', 'show-api-form'):
+                    window.evaluate_js("""((action)=>{
+                        const select=document.querySelector('#run-profile');
+                        select.selectedIndex=[...select.options].findIndex(option=>option.dataset.connectionAction===action);
+                        if(select.selectedIndex<0)throw Error('Missing connection setup entry: '+action);
+                        select.dispatchEvent(new Event('change'));
+                    })(""" + json.dumps(action) + ')')
+                    wait("!document.querySelector('#setup').classList.contains('hidden')")
+                    if action == 'connect-claude':
+                        wait("document.querySelector('#local-model-form').dataset.protocol==='claude-code'")
+                    else:
+                        wait("!document.querySelector('#model-form').classList.contains('hidden')")
+                    if not window.evaluate_js("""
+                        document.querySelector('#run-profile').value==='codex-picker' &&
+                        document.querySelector('#run-model').value==='fixture-model' &&
+                        JSON.stringify(wb.autoModelChoice)===fixtureSavedAutoChoice &&
+                        !state.data.fixture_model_selection
+                    """):
+                        raise AssertionError('Opening connection setup changed an analysis selection or started analysis')
+                    window.evaluate_js("document.querySelector('#close-setup').click()")
+                window.evaluate_js("""
+                    state.data.settings.model_profiles=fixtureSavedConnections;
+                    wb.runModelChoice=fixtureSavedRunChoice;
+                    renderRun();
+                """)
+                wait("Boolean(document.querySelector('#run-model')?.value)")
+                report['unconfigured_connections_reachable_without_changing_analysis'] = True
                 for profile_id, protocol in [('codex-picker','codex-cli'),('claude-picker','claude-code')]:
                     choice = 'fixture-'+protocol+'-only'
                     window.evaluate_js("document.querySelector('#run-profile').value="+json.dumps(profile_id)+

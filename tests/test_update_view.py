@@ -69,13 +69,15 @@ const api=async name=>{calls.push(name);return {healthy:true}};
 const render=()=>{if(broken)throw Error('render failed')};
 '''+functions+'''
 (async()=>{await startDesktop();const failed=[...calls];calls.length=0;broken=false;
-await startDesktop();console.log(JSON.stringify({failed,success:calls}));})();
+await startDesktop();await load.pending;await new Promise(resolve=>setImmediate(resolve));
+console.log(JSON.stringify({failed,success:calls}));})();
 '''
         result=subprocess.run(['node','-'],input=script,text=True,capture_output=True)
         self.assertEqual(result.returncode,0,result.stderr)
         value=json.loads(result.stdout)
-        self.assertEqual(value['failed'],['get_lab_state'])
-        self.assertEqual(value['success'],['get_lab_state','confirm_desktop_ready','check_result_refresh_due'])
+        self.assertEqual(value['failed'],['get_lab_bootstrap_state'])
+        self.assertEqual(value['success'],['get_lab_bootstrap_state','confirm_desktop_ready',
+                                          'get_lab_state','check_result_refresh_due'])
 
     def test_manual_handler_renders_exact_busy_queue_message(self):
         source=(Path(__file__).parents[1]/'src/shaq_daily_oracle/desktop/software_updates.js').read_text()

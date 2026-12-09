@@ -136,6 +136,16 @@ class DesktopBridge:
     def get_lab_activity(self, revision: str = '') -> dict[str, Any]:
         return self._result(self.lab.activity_status, revision)
 
+    def get_lab_bootstrap_state(self) -> dict[str, Any]:
+        """Render the workbench before verifying the separate historical view."""
+        def state() -> dict[str, Any]:
+            from .operator_control import status
+            value = self.lab.state(include_history=False)
+            value["operator_mode"] = dict(self.operator_status)
+            value["formal_operator"] = status(self.paths)
+            return value
+        return self._result(state)
+
     def copy_local_version(self, version_id: str, author: str) -> dict[str, Any]:
         return self._result(self.lab.copy_local_version, version_id=version_id, author=author)
 
@@ -696,6 +706,7 @@ def _bind_gui_smoke_fixture(bridge, fixture_state, fixture_detail):
             'message': 'fixture transfer complete; no remote writes'}]}
 
     bridge.get_lab_state = MethodType(fixture_state_api, bridge)
+    bridge.get_lab_bootstrap_state = MethodType(fixture_state_api, bridge)
     bridge.get_lab_activity = MethodType(fixture_activity_api, bridge)
     bridge.resume_shadow_batch = MethodType(fixture_resume_api, bridge)
     bridge.get_shadow_batch = MethodType(fixture_batch_api, bridge)

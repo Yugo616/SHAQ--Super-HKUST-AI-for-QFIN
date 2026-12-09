@@ -129,7 +129,7 @@ class PublicHistoryRecovery:
     discovery/auth-cookie calls. Nasdaq supplements invalid historical daily bars
     only; intraday, fills and labels never fall back to its daily table.
     """
-    def __init__(self, primary, config, *, checkpoint_root=None, etfs=()):
+    def __init__(self, primary, config, *, checkpoint_root=None, etfs=(), preferred_chart_url=None):
         self.primary, self.config = primary, config
         self.checkpoint_root = checkpoint_root
         self.etfs = set(etfs)
@@ -137,6 +137,13 @@ class PublicHistoryRecovery:
         self.source_documents = {}
         self.supports_partial_history = True
         self._working_chart_url = config.get('chart_url')
+        self._prefer_chart_url(preferred_chart_url)
+
+    def _prefer_chart_url(self, template):
+        # Transport preference is not configuration or evidence identity. Only
+        # configured hosts may cross the parent/worker boundary as a preference.
+        if template and template in [self.config.get('chart_url'), *self.config.get('chart_backup_urls', [])]:
+            self._working_chart_url = template
 
     def __getattr__(self, name):
         return getattr(self.primary, name)
@@ -316,10 +323,12 @@ class PublicHistoryRecovery:
 
     def history(self, symbols, *, start, end, interval='1d', prepost=False):
         from .collection_worker import call_in_worker
+        from .data_retry import is_isolatable_market_group_failure
         try:
             result = call_in_worker('public_history', self.profile, {
                 'symbols': symbols, 'start': start.isoformat(), 'end': end.isoformat(),
                 'interval': interval, 'prepost': prepost, 'recovery_config': self.config,
+                'preferred_chart_url': self._working_chart_url,
                 'history_checkpoint_root': str(self.checkpoint_root) if self.checkpoint_root else None,
                 'etfs': sorted(self.etfs),
             }, progress_observer=self.primary.progress_observer)
@@ -328,25 +337,31 @@ class PublicHistoryRecovery:
             self.diagnostics.extend({'symbol':s,'interval':interval,
                 'status':'reused' if s in recovered else 'provider_error',
                 'diagnostic':{} if s in recovered else exc.diagnostic} for s in symbols)
+            if recovered and is_isolatable_market_group_failure(exc.diagnostic):
+                return {symbol: recovered.get(symbol, []) for symbol in symbols}
             raise
         self.diagnostics.extend(result['diagnostics'])
         self.source_documents.update(result['source_documents'])
+        self._prefer_chart_url(result.get('preferred_chart_url'))
         return result['rows']
 
     def _history_inline(self, symbols, *, start, end, interval='1d', prepost=False):
-        from .data_retry import failure_diagnostic, sanitize_diagnostic
+        from .data_retry import (failure_diagnostic, sanitize_diagnostic,
+                                 is_isolatable_market_group_failure, is_transient_diagnostic)
         from .research_progress import safe_observe
         workers = self.config.get('max_concurrency', 4)
         if type(workers) is not int or not 1 <= workers <= 8:
             raise ValueError('invalid market recovery concurrency')
         output = {s: [] for s in symbols}
         failures = []
+        answered = False
         with ThreadPoolExecutor(max_workers=workers) as pool:
             pending = {pool.submit(self._one, s, start=start, end=end, interval=interval, prepost=prepost): s for s in symbols}
             for task in as_completed(pending):
                 symbol = pending[task]
                 try:
                     output[symbol], status = task.result()
+                    answered = True
                     detail = {'symbol': symbol, 'interval': interval, 'status': status}
                 except Exception as exc:
                     diagnostic = sanitize_diagnostic(failure_diagnostic(exc, 'history'))
@@ -356,17 +371,26 @@ class PublicHistoryRecovery:
                 self.diagnostics.append(detail)
                 safe_observe(self.primary.progress_observer, stage='data_symbol_checked',
                              source='yahoo-chart+nasdaq-public-history', **detail)
-        if failures and not any(output.values()):
-            raise DataProviderError('本组行情所有来源均失败，成功缓存已保留。', diagnostic=failures[0]['diagnostic'])
+        if failures and not answered:
+            # Completion order must not turn a mixed auth/protocol/resource
+            # outage into a skippable network failure. A valid empty answer is
+            # still a success; retain per-symbol isolation and diagnostics.
+            diagnostics = [row['diagnostic'] for row in failures]
+            diagnostic = next((d for d in diagnostics if not is_isolatable_market_group_failure(d)),
+                              next((d for d in diagnostics if is_transient_diagnostic(d)), diagnostics[0]))
+            raise DataProviderError('本组行情所有来源均失败，成功缓存已保留。', diagnostic=diagnostic)
         return output
 
     def recent_intraday(self, symbols, *, cutoff):
-        rows = self.history(symbols, start=cutoff.date() - timedelta(days=5),
-                            end=cutoff.date() + timedelta(days=1),
-                            interval=self.profile.intraday_interval, prepost=True)
+        if cutoff.utcoffset() is None:
+            raise _invalid('盘前截止时刻必须包含时区。')
         interval=self.profile.intraday_interval
         if not interval.endswith('m') or not interval[:-1].isdigit():
             raise _invalid('不支持的盘前分钟周期。')
+        session_date = cutoff.astimezone(ET).date()
+        rows = self.history(symbols, start=session_date,
+                            end=session_date + timedelta(days=1),
+                            interval=interval, prepost=True)
         duration=timedelta(minutes=int(interval[:-1]))
         return {s: [r for r in values if datetime.fromisoformat(r['timestamp']) + duration <= cutoff]
                 for s, values in rows.items()}

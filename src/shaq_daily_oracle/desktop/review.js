@@ -49,7 +49,7 @@ const SHAQResults=(()=>{
         const missing=trade?.status==='unavailable_entry'||trade?.status==='open_incomplete';
         const pnl=trade?.status==='closed'?signed(trade.net_pnl):missing?'缺少行情':!prediction.symbol&&row.status==='empty'?'无交易':'—';
         const exception=trade?.entry_exception?` <small>本次使用${esc(trade.entry_reference_at_et?.slice(11,16)||'替代分钟')}</small>`:'';
-        return `<tr class="clickable" data-batch="${esc(row.batch_id)}" data-variant-key="${esc(row.variant_key)}" data-result-symbol="${esc(prediction.symbol||'')}"><td></td><td></td><td>${esc(prediction.symbol||'—')}${exception}</td><td>${direction(prediction.direction)}</td><td>${usd(value.opening)}</td><td>${usd(value.closing)}</td><td>${value.change===null?'—':value.change.toFixed(2)+'%'}</td><td>${value.correct===null?'—':value.correct?'正确':'错误'}</td><td>${pnl}</td></tr>`;
+        return `<tr class="clickable" data-batch="${esc(row.batch_id)}" data-variant-key="${esc(row.variant_key)}" data-result-symbol="${esc(prediction.symbol||'')}"><td></td><td></td><td><button type="button" class="text-button result-open" aria-label="查看 ${esc(prediction.symbol||'本次')} 分析">${esc(prediction.symbol||'查看分析')}</button>${exception}</td><td>${direction(prediction.direction)}</td><td>${usd(value.opening)}</td><td>${usd(value.closing)}</td><td>${value.change===null?'—':value.change.toFixed(2)+'%'}</td><td>${value.correct===null?'—':value.correct?'正确':'错误'}</td><td>${pnl}</td></tr>`;
       })];
     }).join('');
     return `<div class="account-scroll"><table class="table result-table"><thead><tr><th></th><th></th><th>股票</th><th>预测方向</th><th>开盘价</th><th>收盘价</th><th>开收涨跌幅</th><th>对错</th><th>本股净盈亏</th></tr></thead><tbody>${body||'<tr><td colspan="9">尚无本地研究记录</td></tr>'}</tbody></table></div>`;
@@ -146,6 +146,13 @@ if(typeof document!=='undefined'){
   };
 
   renderHistory=function(){
+    const dashboard=state.data.dashboard;
+    if(!dashboard.cached&&(dashboard.loading||dashboard.load_error)){
+      const failed=state.data.dashboard.load_error;
+      q('#history').innerHTML=`<section class="sheet" role="status"><p>${failed?'历史记录暂未载入，请重试。':'正在读取历史记录，你可以先使用其他页面。'}</p>${failed?'<button class="secondary" id="retry-history">重试</button>':''}</section>`;
+      if(failed)q('#retry-history').onclick=()=>{state.data.dashboard={loading:true};renderHistory();void load();};
+      return;
+    }
     const all=state.data.dashboard.daily_results||[],versions=state.data.versions||[];
     const accounts=state.data.dashboard.balance_preview||state.data.dashboard.virtual_accounts||{},filters=wb.filters;
     const identities=new Map(all.map(row=>{const meta=historyIdentity(row);return [meta.filter_key,meta.method_name]}));
@@ -181,6 +188,16 @@ if(typeof document!=='undefined'){
       catch(error){notice(error.message,true)}finally{button.disabled=false}
     });
     addHistoryComparisonControls();
+    if(dashboard.cached){
+      const status=document.createElement('div');status.className='history-cache-status';status.setAttribute('role','status');
+      status.textContent=dashboard.load_error?'显示上次载入的记录，本次更新未成功。':'显示上次载入的记录，正在更新…';
+      if(dashboard.load_error){
+        const retry=document.createElement('button');retry.className='text-button';retry.textContent='重试';
+        retry.onclick=()=>{dashboard.loading=true;dashboard.load_error=false;renderHistory();void load();};status.appendChild(retry);
+      }
+      q('#history').prepend(status);
+      qa('[data-delete-history],[data-retry-minute-date],[data-reconcile-results]').forEach(button=>button.disabled=true);
+    }
     // Stock rows share one frozen version record. Offer that record once,
     // while keeping different batches of the same version independently selectable.
     const comparisonRecords=new Set();

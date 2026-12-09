@@ -8,26 +8,27 @@
   <link rel="stylesheet" href="flat.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
   <aside class="sidebar">
-    <div class="brand"><img class="brand-icon" src="brand.svg" alt=""><strong>SHAQ</strong></div>
+    <div class="brand"><img class="brand-icon" src="brand.svg" alt="" width="28" height="28"><strong translate="no">SHAQ</strong></div>
     <nav aria-label="工作区">
-      <button class="nav active" data-page="run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 11 7-11 7Z"/></svg><span>运行分析</span></button>
+      <button class="nav active" data-page="run" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 11 7-11 7Z"/></svg><span>运行分析</span></button>
       <button class="nav" data-page="editor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M4 12h6M4 18h12m1-13 3 3-8 8-4 1 1-4Z"/></svg><span>修改方法</span></button>
       <button class="nav" data-page="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16h15M9 15l4-5 3 2 4-7"/></svg><span>查看结果</span></button>
       <button class="nav hidden" id="operator-nav" data-page="operator">Mac 操作员</button>
     </nav>
     <div class="sidebar-bottom"><button class="nav" id="connections-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg><span>连接与设置</span></button><div class="sidebar-foot"><span id="service-dot" class="dot"></span><span id="service-text">正在读取本地记录</span></div></div>
   </aside>
-  <main>
+  <main id="main-content" tabindex="-1">
     <header class="workspace-header">
-      <div><h1 id="page-title">开始运行</h1></div>
+      <div><h1 id="page-title">运行分析</h1></div>
       <div class="header-actions"><button class="update-indicator" id="software-update-button" hidden aria-label="下载软件更新" title="下载软件更新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></button></div>
     </header>
     <section id="result-update-controls" hidden>
       <div class="header-actions"><span id="refresh-status" role="status"></span><progress id="refresh-progress" hidden aria-label="更新价格与成绩"></progress><button class="secondary" id="refresh-button">更新价格与成绩</button></div>
       <details id="refresh-diagnostic" class="refresh-diagnostic hidden"><summary>价格与成绩 · 技术详情</summary><p>仅涉及价格获取与账户核对，不代表研究或模型连接失败。</p><pre id="refresh-diagnostic-text"></pre><button class="secondary" id="copy-refresh-diagnostic">复制诊断信息</button></details>
     </section>
-    <section id="notice" class="notice hidden"></section>
+    <section id="notice" class="notice hidden" role="status" aria-live="polite"></section>
     <section id="run" class="page active"></section>
     <section id="editor" class="page"></section>
     <section id="upload" class="page"></section>
@@ -43,16 +44,16 @@
       <div class="section-head"><h2 id="setup-title">连接设置</h2><button class="secondary" id="close-setup">完成</button></div>
       <div class="setup-steps">
         <section id="github-step"><b>2</b><div><h3>登录团队 GitHub</h3><div id="github-setup"></div></div></section>
-        <section id="model-step"><b>1</b><div><h3>连接分析模型</h3><p>选择你正在使用的模型。</p>
+        <section id="model-step"><b>1</b><div><h3>连接分析模型</h3>
           <div class="connection-choices">
-            <button class="connection-choice" id="connect-codex" type="button"><b>连接 Codex</b><span>使用此电脑已登录的 ChatGPT / Codex</span></button>
-            <button class="connection-choice" id="connect-claude" type="button"><b>连接 Claude Code</b><span>使用此电脑已安装并登录的 Claude Code</span></button>
+            <button class="connection-choice" id="connect-codex" type="button" data-protocol="codex-cli"><b>连接 Codex</b><span>使用此电脑已登录的 ChatGPT / Codex</span></button>
+            <button class="connection-choice" id="connect-claude" type="button" data-protocol="claude-code"><b>连接 Claude Code</b><span>使用此电脑已安装并登录的 Claude Code</span></button>
             <button class="connection-choice" id="show-api-form" type="button"><b>连接 API</b><span>官方 API 或兼容中转站</span></button>
           </div><p id="model-status" class="inline-status" role="status"></p>
           <form id="local-model-form" class="form-grid hidden">
             <label>可选型号<select id="local-model-options"><option value="">请先读取型号</option></select></label>
             <label>使用型号<input name="model" placeholder="从左侧选择，也可直接填写" required autocomplete="off"></label>
-            <p class="wide">保存后用于后续手动及自动运行。可随时回来切换；正在运行的批次不受影响。</p>
+            <p class="wide">用于之后的分析；当前任务继续使用原模型。</p>
             <button id="refresh-local-models" type="button" class="secondary">刷新可选模型</button>
             <button type="submit" class="primary">测试所选模型并保存</button>
           </form>

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -221,6 +221,7 @@ def freeze_evidence_bundle(
 
 
 def load_frozen_evidence(root: Path) -> FrozenEvidence:
+    root = root.resolve()
     manifest_path = root / "evidence_manifest.json"
     if not manifest_path.is_file():
         raise ResearchBatchError("frozen evidence manifest is missing")
@@ -229,13 +230,23 @@ def load_frozen_evidence(root: Path) -> FrozenEvidence:
     unsigned = {key: value for key, value in manifest.items() if key != "evidence_hash"}
     if declared != sha256_payload(unsigned):
         raise ResearchBatchError("frozen evidence manifest hash mismatch")
+    # A collection can contain tens of thousands of files in a few folders.
+    # Resolve each parent once; every file still gets its original hash check.
+    parents = {PurePosixPath('.'): root}
     for relative_path, digest in manifest.get("file_sha256", {}).items():
         pure = PurePosixPath(str(relative_path))
-        if pure.is_absolute() or ".." in pure.parts:
+        if (pure.is_absolute() or ".." in pure.parts or "\\" in str(relative_path)
+                or PureWindowsPath(str(relative_path)).drive):
             raise ResearchBatchError("frozen evidence contains an unsafe path")
-        path = (root / pure).resolve()
         try:
-            path.relative_to(root.resolve())
+            if pure.parent not in parents:
+                parent = (root / pure.parent).resolve()
+                parent.relative_to(root)
+                parents[pure.parent] = parent
+            path = parents[pure.parent] / pure.name
+            if path.is_symlink():
+                path = path.resolve()
+                path.relative_to(root)
         except ValueError as exc:
             raise ResearchBatchError("frozen evidence path escapes its root") from exc
         if not path.is_file() or sha256_file(path) != digest:
@@ -250,7 +261,7 @@ def load_frozen_evidence(root: Path) -> FrozenEvidence:
     if sha256_payload(candidate_intake) != manifest.get("candidate_set_sha256"):
         raise ResearchBatchError("candidate set hash mismatch")
     return FrozenEvidence(
-        root=root.resolve(), manifest=manifest, lineage=lineage,
+        root=root, manifest=manifest, lineage=lineage,
         candidate_intake=candidate_intake,
     )
 

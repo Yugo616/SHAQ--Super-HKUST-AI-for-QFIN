@@ -255,7 +255,7 @@ const SHAQAccounts = (() => {
       const counted=rows.filter(isCounted);
       const latest=counted[0],notCounted=rows.some(row=>!counted.includes(row)&&(!latest||row.trade_date>=latest.trade_date));
       const status=latest?`已累计至 ${latest.trade_date}${notCounted?'；后续记录未计入，原因见每日结果':''}`:'尚无已计入的交易结果';
-      return `<article class="balance-card" data-view-key="${e(account.account_id||account.series_key||account.variant_key||account.label)}"><h3>${method(account,versions)}</h3><small>${e(status)}</small><p>当前余额 <b>${usd(account.equity)}</b></p><p>${e(latest?.trade_date||'已计入日')} 净盈亏 <b>${amount(latest,'net_pnl')}</b></p></article>`;
+      return `<article class="balance-card" data-view-key="${e(account.account_id||account.series_key||account.variant_key||account.label)}"><h3>${method(account,versions)}</h3><p class="balance-value"><span>当前余额</span><b>${usd(account.equity)}</b></p><p class="balance-change"><span>${e(latest?.trade_date||'已计入日')} 净盈亏</span><b>${amount(latest,'net_pnl')}</b></p><small>${e(status)}</small></article>`;
     }).join('');
     return `<h2>版本余额</h2><div class="balance-cards">${cards||'<p>尚无可用余额。</p>'}</div>${plot(accounts)}`;
   }
