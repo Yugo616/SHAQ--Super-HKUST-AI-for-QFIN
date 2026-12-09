@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "scope": "original_frozen_forecast_shadow_research",
+  "original_methods": [
+    "team/independent-gate-1",
+    "team/cross-domain-synthesis-1"
+  ],
+  "model_pooling": "exact_original_model_profile_only",
+  "label_horizon": "NYSE open plus 1 minute to close minus 5 minutes; unadjusted positive-volume minute opens",
+  "availability_clocks": [
+    "captured",
+    "market"
+  ],
+  "market_clock_scope": "Retrospective market-time experiment, not proof the historical app possessed these prices. Captured-time is the operational reconstruction.",
+  "calibration": {
+    "minimum_dates": 5,
+    "prior_mean": 0.0,
+    "prior_mean_scale": 0.25,
+    "variance_prior_degrees": 5.0,
+    "variance_prior_scale": 1.0,
+    "hac_lags": 3,
+    "lower_bound_z": 1.0,
+    "weights": "Equal weight per signal-bearing date, equal within date; no pooling across method or original model profile",
+    "negative_edge": "abstain; do not reverse the original forecast"
+  },
+  "risk": {
+    "minimum_history": 20,
+    "minimum_aligned_history": 10,
+    "correlation_shrinkage": 0.5,
+    "daily_vol_limit": 0.005,
+    "adverse_sigma_multiple": 3.0,
+    "adverse_loss_limit": 0.02,
+    "risk_aversion": 10.0,
+    "legacy_risk_fraction": 0.002,
+    "stock_limit": 0.1,
+    "gross_limits": [
+      0.3,
+      0.5
+    ],
+    "input_horizon": "Frozen prior-day open-to-close returns are a risk proxy, not a matched execution-horizon history"
+  },
+  "cost": {
+    "commission_each_side": 0.0005,
+    "slippage_each_side": 0.0005,
+    "commission_minimum_each_side": 0.35,
+    "short_borrow_annual_rate_assumption": 0.03,
+    "borrow_day_basis": 365.0,
+    "multipliers": [
+      1.0,
+      2.0
+    ],
+    "description": "Original proportional charges plus a fixed minimum fee and disclosed short-borrow stress assumption; no verified locate or full exchange-fee claim"
+  },
+  "arms": [
+    "risk_budget",
+    "shrunk_signal",
+    "uncertainty_aware"
+  ],
+  "scopes": [
+    "each_original_method",
+    "equal_method_combination"
+  ],
+  "combination": "Fixed equal weight across the two specified methods; an absent view contributes zero, opposing views net, shared tickers are one position. Availability and original identities remain explicit.",
+  "starting_equity": 10000.0,
+  "solver": "CLARABEL",
+  "solver_tolerance": 1e-06,
+  "minimum_weight": 1e-06,
+  "bootstrap": {
+    "block_sessions": 5,
+    "repetitions": 1000,
+    "seed": 61210
+  },
+  "validation": "Previously inspected historical periods are chronological research evaluations, not untouched holdouts. Retain every arm, cost, clock and exposure control. No selection by total profit, no ticker/date exceptions, no hard 80-percent constraint.",
+  "execution": "Targets are decided before the session. Integer quantities use observed entry-minute opens as a paper fill proxy. Missing entry is isolated; a missing exit leaves an unresolved position and prevents a complete return claim. No intraday drawdown claim from endpoint-only records.",
+  "promotion": "research only; no changes to the two production accounts, frozen predictions, or broker orders",
+  "runtime": {
+    "arm": "uncertainty_aware",
+    "gross_limit": 0.3,
+    "cost_multiplier": 1.0
+  },
+  "execution_clock": {
+    "entry_offset_minutes": 1,
+    "exit_offset_minutes": 5
+  }
+}

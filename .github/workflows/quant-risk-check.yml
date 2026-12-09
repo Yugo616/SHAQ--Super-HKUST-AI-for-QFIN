@@ -1,0 +1,36 @@
+name: Portable quantitative risk checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/quant-risk-check.yml"
+      - "src/shaq_daily_oracle/quant_risk_json.py"
+      - "tests/test_quant_risk_json.py"
+      - "tests/test_release_config_governance.py"
+      - "scripts/validate_release.py"
+
+permissions:
+  contents: read
+
+jobs:
+  portable-risk:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check frozen risk inference without third-party packages
+        run: python -S -m unittest discover -s tests -p test_quant_risk_json.py -v
+      - name: Check formal configuration before any compilation
+        run: python -S -m unittest discover -s tests -p test_release_config_governance.py -v
+      - name: Validate release sources
+        run: python -S scripts/validate_release.py
