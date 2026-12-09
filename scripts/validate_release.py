@@ -87,6 +87,32 @@ REQUIRED_CONFIG_BINDINGS = {
 }
 
 
+def validate_config_bindings(path: Path, config: dict, known: dict[str, set[str]]) -> None:
+    """Check every formal config before native dependency compilation starts."""
+    if not isinstance(config, dict):
+        raise ValueError(f"invalid formal config object: {path}")
+    if path.name == "readiness.json":
+        sections = config.items()
+        excluded = {"reference_id", "decision_id", "experiment_id", "parameter_bindings"}
+    else:
+        sections = (("root", config),)
+        excluded = {"run_id", "schema_version", "parameter_bindings"}
+    for name, section in sections:
+        if not isinstance(section, dict):
+            raise ValueError(f"invalid formal config section: {path}:{name}")
+        bindings = section.get("parameter_bindings")
+        if not isinstance(bindings, dict) or set(bindings) != set(section) - excluded:
+            raise ValueError(f"formal parameter binding coverage differs in {path}:{name}")
+        for parameter, identifiers in bindings.items():
+            if not isinstance(identifiers, list) or len(identifiers) != 3 or not all(
+                isinstance(value, str) for value in identifiers
+            ):
+                raise ValueError(f"invalid parameter binding in {path}:{name}:{parameter}")
+            for prefix, identifier in zip(("REF", "DEC", "EXP"), identifiers, strict=True):
+                if identifier not in known[prefix]:
+                    raise ValueError(f"unregistered {prefix} binding in {path}: {identifier}")
+
+
 def validate_skill(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
@@ -160,6 +186,7 @@ def main() -> int:
     }
     for config_path in sorted((ROOT / "config").glob("*.json")):
         config = json.loads(config_path.read_text(encoding="utf-8"))
+        validate_config_bindings(config_path, config, known)
         if config_path.name in REQUIRED_CONFIG_BINDINGS:
             bindings = config.get("parameter_bindings", {})
             if set(bindings) != REQUIRED_CONFIG_BINDINGS[config_path.name]:

@@ -11,7 +11,7 @@ from shaq_daily_oracle.quant_shadow import build_packet, load_snapshot, save_pac
 
 
 def config():
-    cfg=json.loads((Path(__file__).resolve().parents[1]/'config/quant_shadow.json').read_text())
+    cfg=json.loads((Path(__file__).resolve().parents[1]/'research/protocols/quant_shadow.json').read_text(encoding='utf-8'))
     cfg['original_methods']=['method-a','method-b']
     cfg['risk']['minimum_history']=3;cfg['risk']['minimum_aligned_history']=3
     cfg['calibration']['minimum_dates']=2

@@ -8,7 +8,7 @@ It is not called during desktop startup or normal daily runs.
 ```sh
 python -m shaq_daily_oracle.quant_shadow \
   --snapshot /absolute/path/request.json \
-  --protocol config/quant_shadow.json \
+  --protocol research/protocols/quant_shadow.json \
   --output /absolute/path/new-shadow-decision.json
 ```
 
@@ -41,7 +41,8 @@ risk after missing legs and integer rounding. Target weights alone are not an
 execution instruction. The estimated volatility and common-shock constraints
 are model checks, not guaranteed realized drawdown limits.
 
-All risk preferences live in the supplied protocol. Existing output files are
+All risk preferences live in the supplied research protocol, outside the formal
+registered production configuration directory. Existing output files are
 immutable; an identical request can be repeated, while a changed decision needs
 a new path. No external data is downloaded by this command.
 
