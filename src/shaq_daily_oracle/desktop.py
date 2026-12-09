@@ -169,6 +169,9 @@ class DesktopBridge:
         from .research_schedule import save_schedule
         return self._result(save_schedule, self.paths, self.lab, value)
 
+    def save_interface_language(self, language: str) -> dict[str, Any]:
+        return self._result(self.lab.settings.save_interface_language, language)
+
     def delete_history_result(self, batch_id: str, variant_key: str, result_sha256: str):
         return self._result(self.lab.dashboard.delete_history_result, batch_id, variant_key, result_sha256)
 
@@ -925,7 +928,8 @@ def launch_desktop(*, smoke_output: Path | None = None) -> int:
             deadline = time.monotonic() + 6
             while time.monotonic() < deadline:
                 if window.evaluate_js("document.querySelector('#software-update-modal').open && "
-                                      "document.querySelector('#software-update-detail').textContent.includes('还没有适合')"):
+                                      "document.querySelector('#software-update-button').dataset.status === 'no_release' && "
+                                      "Boolean(document.querySelector('#software-update-detail h3'))"):
                     break
                 time.sleep(.1)
             else:

@@ -127,13 +127,13 @@ if(typeof document!=='undefined'){
     const recoveredReports=recovered?.reports_by_symbol?.[symbol];
     if(recoveredReports){
       const area=q('#candidate-analysis .domains');
-      if(area)area.innerHTML=recoveredReports.map(r=>`<article class="domain"><h4>${esc(moduleName(r.domain))} · ${dir(r.verdict)}</h4><p><b>支持理由：</b>${esc(r.thesis)}</p><p><b>反方：</b>${esc(r.antithesis)}</p><p><b>未知：</b>${esc((r.unknowns||[]).join('；')||'无')}</p><p><b>失效条件：</b>${esc((r.invalidation||[]).join('；')||'无')}</p></article>`).join('');
+      if(area)area.innerHTML=recoveredReports.map(r=>`<article class="domain"><h4>${esc(moduleName(r.domain))} · ${dir(r.verdict)}</h4><p><b>支持理由：</b><span translate="${r.thesis?'no':'yes'}">${esc(r.thesis)}</span></p><p><b>反方：</b><span translate="${r.antithesis?'no':'yes'}">${esc(r.antithesis)}</span></p><p><b>未知：</b><span translate="${r.unknowns?.length?'no':'yes'}">${esc((r.unknowns||[]).join('；')||'无')}</span></p><p><b>失效条件：</b><span translate="${r.invalidation?.length?'no':'yes'}">${esc((r.invalidation||[]).join('；')||'无')}</span></p></article>`).join('');
       const review=q('#candidate-analysis .adversary');
-      if(review)review.textContent='补充反方审查：'+(recovered.adversary_by_symbol?.[symbol]?.strongest_countercase||'—');
+      if(review)review.innerHTML='<b>补充反方审查：</b><span translate="no">'+esc(recovered.adversary_by_symbol?.[symbol]?.strongest_countercase||'—')+'</span>';
       const title=q('#candidate-analysis h2');if(title)title.textContent=symbol+' · 分析已补齐，原发布结果保持不变';
       const catalog=Object.fromEntries((batch.evidence?.catalog||[]).map(row=>[row.evidence_id,row]));
       const ids=[...new Set(recoveredReports.flatMap(row=>row.evidence_ids||[]))];
-      q('#candidate-analysis')?.insertAdjacentHTML('beforeend',`<details><summary>补充分析引用依据</summary>${ids.map(id=>{const e=catalog[id]||{};return `<p>${esc(id)} · ${esc(e.provider||'')}<br>${esc(e.source_uri||'')}<br>${esc(e.captured_at||'')} · ${esc(e.raw_sha256||'')}</p>`}).join('')}</details>`);
+      q('#candidate-analysis')?.insertAdjacentHTML('beforeend',`<details><summary>补充分析引用依据</summary>${ids.map(id=>{const e=catalog[id]||{};return `<p>${esc(id)} · ${esc(e.provider||'')}<br><span translate="no">${esc(e.source_uri||'')}</span><br>${esc(e.captured_at||'')} · ${esc(e.raw_sha256||'')}</p>`}).join('')}</details>`);
     }
     const prediction=variant?.predictions?.find(row=>row.symbol===symbol)||{};
     const value=SHAQResults.outcome(batch?.labels?.labels?.[symbol],prediction);
@@ -149,7 +149,7 @@ if(typeof document!=='undefined'){
     const dashboard=state.data.dashboard;
     if(!dashboard.cached&&(dashboard.loading||dashboard.load_error)){
       const failed=state.data.dashboard.load_error;
-      q('#history').innerHTML=`<section class="sheet" role="status"><p>${failed?'历史记录暂未载入，请重试。':'正在读取历史记录，你可以先使用其他页面。'}</p>${failed?'<button class="secondary" id="retry-history">重试</button>':''}</section>`;
+      q('#history').innerHTML=`<section class="sheet" role="status"><p>${failed?'历史记录暂未载入，请重试。':'正在读取历史记录…'}</p>${failed?'<button class="secondary" id="retry-history">重试</button>':''}</section>`;
       if(failed)q('#retry-history').onclick=()=>{state.data.dashboard={loading:true};renderHistory();void load();};
       return;
     }
@@ -173,7 +173,8 @@ if(typeof document!=='undefined'){
       const row=all.find(r=>r.batch_id===button.dataset.deleteHistory&&r.variant_key===button.dataset.deleteVariant);
       if(!row)return;
       const caption=SHAQRunCaption.describe(row),name=SHAQAccounts.historyIdentity(row,versions).method_name;
-      if(!confirm(`删除这次旧结果？\n${caption.title} · ${name}\n${caption.completion}\n当天有效结果和余额不受影响。`))return;
+      const confirmation=`删除这次旧结果？\n${caption.title} · ${name}\n${caption.completion}\n当天有效结果和余额不受影响。`;
+      if(!confirm(window.SHAQI18n?.text(confirmation)||confirmation))return;
       button.disabled=true;
       try{await api('delete_history_result',row.batch_id,row.variant_key,button.dataset.deleteHash);await load(false)}
       catch(error){notice(error.message,true);button.disabled=false}

@@ -675,13 +675,13 @@ class LabService:
             evidence_today = False
         run_status = "fresh" if evidence_today else ("historical" if evidence_manifest else "not_run")
         if run_status == "fresh":
-            run_note = "今日联网采集并冻结给各版本共用。"
+            run_note = "今日已采集，各方法共用本次数据。"
             if evidence_manifest.get("cutoff_status") == "late_research_only":
-                run_note += " 是否计入盘前成绩，以实际保存结论的时间为准。"
+                run_note += " 盘前成绩按结论保存时间判定。"
         elif run_status == "historical":
-            run_note = "最近一次冻结证据属于历史日期，不代表今天已采集。"
+            run_note = "历史采集记录；当日数据尚未采集。"
         else:
-            run_note = "尚未生成本机证据；开始今日批跑时会重新联网采集。"
+            run_note = "尚无采集记录，开始分析时采集。"
 
         def domain_rows(domain: str) -> list[dict[str, Any]]:
             return [row for row in collection if row.get("domain") == domain]
@@ -702,13 +702,13 @@ class LabService:
             event_status, event_note = run_status, run_note
         elif any(row.get("status") == "provider_error" or row.get('partial_failure') for row in event_rows):
             event_status = "partial_failure" if any(row.get("status") == "collected" for row in event_rows) else "provider_error"
-            event_note = "部分公告或附件未取得；已取得正文保留，不能把封面当作完整财报。"
+            event_note = "部分公告或附件获取失败；已取得正文保留。"
         elif any(row.get("status") == "collected" for row in event_rows):
-            event_status, event_note = "fresh", "今日一手公告已采集；其余无适用事件的标的单独记录。"
+            event_status, event_note = "fresh", "今日公告已采集，无事件的候选另有记录。"
         elif event_rows and all(row.get("status") == "not_applicable" for row in event_rows):
-            event_status, event_note = "not_applicable", "今日已核对候选公司，今日无事件适用于这些标的。"
+            event_status, event_note = "not_applicable", "已核对候选公司，今日无事件。"
         else:
-            event_status, event_note = "not_run", "尚无可核验的今日公司公告采集结果。"
+            event_status, event_note = "not_run", "今日尚无公告采集结果。"
 
         option_rows = domain_rows("derivatives")
         def option_count(field: str) -> str:
@@ -731,20 +731,20 @@ class LabService:
             option_status, option_note = run_status, run_note
         elif any(row.get("status") == "provider_error" for row in option_rows):
             option_status = "partial_failure" if any(row.get("status") != "provider_error" for row in option_rows) else "provider_error"
-            option_note = "期权来源出现接口故障；不可当作无合约或有效报价。"
+            option_note = "期权数据接口故障。"
         elif any(row.get('reason') == 'open_interest_context_only' for row in option_rows):
             option_status, option_note = 'limited', '已取得 OCC 期权未平仓量结构；不包含报价、隐含波动率或主动买卖方向。'
         elif any(row.get("reason") == "missing_exchange_quote_timestamp" for row in option_rows):
             option_status = "limited"
-            option_note = "已取得部分期权链，但缺少交易所报价时间，不能验证报价新鲜度或推断方向。"
+            option_note = "已取得部分期权链；缺少交易所报价时间，报价时效与方向不可验证。"
         elif any(row.get("reason") == "quote_not_fresh" for row in option_rows):
-            option_status, option_note = "limited", "期权报价时间可见，但不满足新鲜度要求。"
+            option_status, option_note = "limited", "期权报价已过时。"
         elif any(row.get("status") == "collected" for row in option_rows):
-            option_status, option_note = "limited", "期权价格结构可用，但不具备可靠主动买卖或开平仓方向语义。"
+            option_status, option_note = "limited", "期权价格结构可用；缺少主动买卖与开平仓方向。"
         elif option_rows and all(row.get("reason") == "no_option_chain" for row in option_rows):
-            option_status, option_note = "unavailable", "本批未取得期权链；这不同于报价时间缺失或接口故障。"
+            option_status, option_note = "unavailable", "本批未取得期权链。"
         else:
-            option_status, option_note = "unavailable" if option_rows else "not_run", "本批没有可验证的期权报价时间与方向语义。"
+            option_status, option_note = "unavailable" if option_rows else "not_run", "本批缺少可验证的期权报价时间与交易方向。"
 
         observations = provider_manifest.get("premarket_observations", {})
         unknown_volume = sum(
@@ -753,12 +753,12 @@ class LabService:
         )
         market_note = run_note
         if unknown_volume:
-            market_note += f" {unknown_volume}只股票的供应商盘前量字段全为0，真实成交量未知。"
+            market_note += f" {unknown_volume}只股票的盘前量未提供或报告为0，真实成交量未知。"
         supplemental_volume = provider_manifest.get('supplemental_premarket_volume') or {}
         volume_symbols = supplemental_volume.get('symbols') or {}
         delayed_count = sum(row.get('volume_status') == 'observed_positive' for row in volume_symbols.values())
         if delayed_count:
-            market_note += f" 其中 {delayed_count} 只候选已补充 Alpaca 延迟全市场成交量；实际覆盖时间见依据。"
+            market_note += f" 其中 {delayed_count} 只候选已补充 Alpaca 延迟全市场成交量，覆盖时间见原始记录。"
         market_coverage = (
             f"{sum(row.get('status') == 'collected' for row in observations.values() if isinstance(row, dict))}只股票有盘前价格柱；"
             f"{unknown_volume}只股票盘前成交量不可验证"
@@ -772,7 +772,7 @@ class LabService:
               ("fresh" if metadata_status == "collected" else "not_run")))
         )
         metadata_note = (
-            "公司身份与行业资料来源发生错误；不可视为今日已采集。"
+            "公司身份与行业资料获取失败。"
             if metadata_display_status == "provider_error" else run_note
         )
         rows = [
@@ -789,7 +789,7 @@ class LabService:
                 "source": profile.event_provider,
                 "updated_at": captured_at,
                 "status": event_status,
-                "coverage": "截止时间前SEC公告；当天没有公告会标为今日无事件",
+                "coverage": "截止时间前的 SEC 公告",
                 "note": event_note,
             },
             {
@@ -805,7 +805,7 @@ class LabService:
                 "source": profile.metadata_provider,
                 "updated_at": captured_at,
                 "status": metadata_display_status,
-                "coverage": "候选公司身份与行业；不凭相关性虚构客户供应商关系",
+                "coverage": "候选公司身份与行业分类",
                 "note": metadata_note,
             },
             {
@@ -814,7 +814,7 @@ class LabService:
                 "updated_at": universe_observed,
                 "status": "versioned" if universe_rows else "provider_error",
                 "coverage": f"{len(universe_rows)}只；每行保存已知时间",
-                "note": "当前为版本化研究快照；成分变化只从被记录的已知时间起生效。",
+                "note": "成分变化从记录的已知时间起生效。",
             },
             {
                 "name": "盘口变化与买卖压力",
@@ -822,7 +822,7 @@ class LabService:
                 "updated_at": captured_at,
                 "status": source_status('capital', empty='unavailable'),
                 "coverage": f"{sum(r.get('status')=='collected' for r in domain_rows('capital'))}只候选有盘口记录",
-                "note": "Alpaca IEX 为单交易所盘口队列变化，不是全市场资金流或主动成交方向。",
+                "note": "覆盖 Alpaca IEX 单交易所盘口；不含全市场资金流与成交方向。",
             },
             {
                 "name": "期权主动交易与开平仓",
@@ -830,24 +830,30 @@ class LabService:
                 "updated_at": "",
                 "status": "unavailable",
                 "coverage": "0",
-                "note": "不会把Call、Put或未平仓量机械映射成涨跌。",
+                "note": "缺少逐笔成交方向与开平仓标记。",
             },
             {
                 "name": "客户、供应商与竞争网络",
-                "source": "未配置可靠PIT来源",
+                "source": "未配置历史关系数据",
                 "updated_at": "",
                 "status": "unavailable",
-                "coverage": "行业资料可用，具体经济关系不可用",
-                "note": "行业共同变化仍可分析，但不会声称存在未经证明的公司关系。",
+                "coverage": "行业分类可用，具体公司关系缺失",
+                "note": "可分析行业联动；缺少客户、供应商和竞争关系记录。",
             },
         ]
         if evidence_manifest:
-            names = {'cboe_vix': 'Cboe波动率历史', 'federal_reserve_h15': '美联储公开利率', 'nasdaq_earnings': 'Nasdaq财报日历与预期'}
+            names = {
+                'cboe_vix': 'Cboe 波动率历史',
+                'federal_reserve_h15': '美联储公开利率',
+                'nasdaq_earnings': 'Nasdaq 财报日历与预期',
+                'fred_high_yield_credit': '高收益债信用利差',
+                'fred_investment_grade_credit': '投资级债信用利差',
+            }
             for item in evidence_manifest.get('provider_manifest', {}).get('public_source_statuses', []):
                 rows.append({'name': names.get(item['provider'], item['provider']), 'source': item.get('source_uri', ''),
                              'updated_at': item.get('captured_at', ''),
                              'status': item['status'] if run_status == 'fresh' else 'historical',
-                             'coverage': '', 'note': item.get('error', '仅使用本次已保存的公开资料') if run_status == 'fresh' else run_note})
+                             'coverage': '', 'note': item.get('error', '本次已采集的公开资料') if run_status == 'fresh' else run_note})
         return {
             "latest_evidence_hash": evidence_manifest["evidence_hash"] if evidence_manifest else "",
             "latest_cutoff_status": (

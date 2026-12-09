@@ -46,7 +46,7 @@ assert.match(html,/整体进度.*72 \/ 101/);assert.match(html,/反方审查/);
 assert.match(html,/最近进展.*5秒前/);assert.match(html,/已运行.*12分/);
 assert.match(html,/<progress[^>]*max="101" value="72"/);
 const done=ui.progressHtml([{...job,status:'complete',variant_progress:{v:'complete'},progress_summary:{...job.progress_summary,stage:'complete',completed_tasks:101,completed_at:'2026-09-17T08:48:00-04:00'}}],[],'2026-09-17T10:00:00-04:00');
-assert.match(done,/今日研究已完成/);assert.doesNotMatch(done,/<progress(?![^>]*value=)[^>]*>/);
+assert.match(done,/今日分析已完成/);assert.doesNotMatch(done,/<progress(?![^>]*value=)[^>]*>/);
 ''')
     def test_resume_replaces_failed_attempt_in_current_progress(self):
         self.run_js(r'''
@@ -252,7 +252,7 @@ const events=[
 ];
 const html=ui.researchHtml(events,[],{variant:'team/main',symbol:'AAPL',open:['timeline','domain-market','original-AAPL-market']});
 assert.match(html,/AAPL、MSFT/);
-assert.match(html,/实际调用 1/);
+assert.match(html,/调用 1/);
 assert.match(html,/&lt;b&gt;x&lt;\/b&gt;/);
 assert.doesNotMatch(html,/<b>x<\/b>/);
 assert.match(html,/data-research-symbol="AAPL"[^>]*selected/);
@@ -261,7 +261,7 @@ assert.match(html,/data-research-section="timeline" open/);
 assert.match(html,/data-research-section="original-AAPL-market" open/);
 assert.doesNotMatch(html,/%/);
 const legacy=ui.researchHtml([], [{domain:'event',thesis:'saved'}], {});
-assert.match(legacy,/旧记录没有执行时间线/);
+assert.match(legacy,/此记录未保存执行时间线/);
 assert.match(legacy,/saved/);
 const failed=ui.researchHtml([
  {stage:'call_requested',variant_key:'team/main',domain:'market',symbols:['AAPL'],call_id:'bad',attempt:1,status:'requested',occurred_at_et:'2026-09-11T08:00:00-04:00'},

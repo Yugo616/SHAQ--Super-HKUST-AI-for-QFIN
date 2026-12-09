@@ -9,7 +9,7 @@ DESKTOP = Path(__file__).parents[1] / 'src/shaq_daily_oracle/desktop'
 
 class ModelCatalogRefreshTests(unittest.TestCase):
     def node(self, body, *, workbench=False):
-        source = (DESKTOP / 'connections.js').read_text()
+        source = 'globalThis.window=globalThis;\n' + (DESKTOP / 'connections.js').read_text()
         if workbench:
             source += '\n' + (DESKTOP / 'workbench.js').read_text().split('const formalState=')[0]
             source += '\nglobalThis.qa=()=>[];'
